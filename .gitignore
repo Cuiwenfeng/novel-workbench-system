@@ -1,0 +1,27 @@
+# 依赖
+node_modules/
+
+# 构建产物
+client/dist/
+dist/
+
+# 环境变量与密钥（严禁上传，含 DEEPSEEK_API_KEY / MongoDB 密码）
+.env
+.env.*
+!.env.example
+
+# 日志
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# 临时文件
+*.tmp
+*.swp

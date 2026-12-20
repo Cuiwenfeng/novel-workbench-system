@@ -1,0 +1,23 @@
+{
+  "name": "novel-workbench-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "墨海小说写作工作台 · 后端服务（Express + Mongoose + MongoDB）",
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "seed": "node src/seed-cli.js",
+    "migrate": "node src/migrate.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "iconv-lite": "^0.7.3",
+    "mammoth": "^1.13.1",
+    "mongoose": "^8.9.5",
+    "multer": "^2.5.0",
+    "socks-proxy-agent": "^10.1.0"
+  }
+}

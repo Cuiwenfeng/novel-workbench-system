@@ -1,0 +1,201 @@
+import mongoose from 'mongoose';
+
+const { Schema } = mongoose;
+
+// 统一把 _id 转成 id 输出，隐藏内部字段
+function jsonTransform(doc, ret) {
+  ret.id = String(ret._id);
+  delete ret._id;
+  delete ret.__v;
+  if (ret.projectId) ret.projectId = String(ret.projectId);
+  return ret;
+}
+
+const baseOpts = {
+  timestamps: true,
+  versionKey: false,
+  toJSON: { transform: jsonTransform },
+  toObject: { transform: jsonTransform },
+};
+
+/* ------------------------------ 作品 ------------------------------ */
+const projectSchema = new Schema(
+  {
+    title: { type: String, required: [true, '书名不能为空'], trim: true, default: '未命名作品' },
+    volume: { type: String, default: '' },
+    era: { type: String, default: '' },
+    logline: { type: String, default: '' },
+    targetWords: { type: Number, default: 200000, min: 0 },
+    dailyGoal: { type: Number, default: 2000, min: 1 },
+    // { 'YYYY-MM-DD': 字数 } 每日码字记录（服务端按章节字数差值累计）
+    dailyLog: { type: Schema.Types.Mixed, default: () => ({}) },
+    isSample: { type: Boolean, default: false },
+  },
+  baseOpts
+);
+
+/* ------------------------------ 章节 ------------------------------ */
+const discussionMsgSchema = new Schema(
+  {
+    role: { type: String, enum: ['user', 'assistant'], required: true },
+    content: { type: String, default: '' },
+    selection: { type: String, default: '' },
+    // AI 建议的修改类型：'' | 'replace_all' | 'replace_selection' | 'append' | 'summary'
+    editMode: { type: String, default: '' },
+    editText: { type: String, default: '' },
+    applied: { type: Boolean, default: false },
+    createdAt: { type: Date, default: Date.now },
+  },
+  {
+    toJSON: {
+      transform(doc, ret) {
+        ret.id = String(ret._id);
+        delete ret._id;
+        return ret;
+      },
+    },
+    toObject: {
+      transform(doc, ret) {
+        ret.id = String(ret._id);
+        delete ret._id;
+        return ret;
+      },
+    },
+  }
+);
+
+const chapterSchema = new Schema(
+  {
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
+    title: { type: String, required: [true, '章节标题不能为空'], trim: true },
+    status: { type: String, enum: ['草稿', '修订', '定稿'], default: '草稿' },
+    order: { type: Number, default: 0 },
+    content: { type: String, default: '' },
+    summary: { type: String, default: '' },
+    wordCount: { type: Number, default: 0 },
+    writingPlan: { type: String, default: '' },
+    writingPlanHash: { type: String, default: '' },
+    discussions: { type: [discussionMsgSchema], default: () => [] },
+  },
+  baseOpts
+);
+
+/* ------------------------------ 人物 ------------------------------ */
+const characterSchema = new Schema(
+  {
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
+    name: { type: String, required: [true, '人物姓名不能为空'], trim: true },
+    alias: { type: String, default: '' },
+    role: { type: String, default: '' },
+    camp: { type: String, default: '' },
+    status: { type: String, enum: ['在场', '离场', '死亡'], default: '在场' },
+    age: { type: String, default: '' },
+    appearance: { type: String, default: '' },
+    personality: { type: String, default: '' },
+    relations: { type: String, default: '' },
+    firstChapter: { type: String, default: '' },
+    tags: { type: String, default: '' },
+    notes: { type: String, default: '' },
+  },
+  baseOpts
+);
+
+/* ------------------------------ 世界观设定 ------------------------------ */
+const settingSchema = new Schema(
+  {
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
+    category: { type: String, enum: ['地理', '金融', '海商', '朝廷', '风俗', '器物', '其他'], default: '地理' },
+    title: { type: String, required: [true, '设定标题不能为空'], trim: true },
+    content: { type: String, required: [true, '设定内容不能为空'], default: '' },
+    tags: { type: String, default: '' },
+    source: { type: String, default: '' },
+  },
+  baseOpts
+);
+
+/* ------------------------------ 时间线 ------------------------------ */
+const timelineSchema = new Schema(
+  {
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
+    date: { type: String, required: [true, '事件时间不能为空'], trim: true },
+    title: { type: String, required: [true, '事件标题不能为空'], trim: true },
+    place: { type: String, default: '' },
+    characters: { type: String, default: '' },
+    chapterId: { type: String, default: '' },
+    content: { type: String, default: '' },
+    // 来源：史实（总纲年表）/ 正文（AI 从正文提取）/ 摘要（AI 从章节摘要提取）/ 手动
+    source: { type: String, enum: ['史实', '正文', '摘要', '手动'], default: '手动' },
+    // 同步指纹：正文/摘要内容 hash，用来判断章节是否变化、避免重复调用 AI
+    sourceHash: { type: String, default: '' },
+  },
+  baseOpts
+);
+
+/* ------------------------------ 伏笔 ------------------------------ */
+const foreshadowSchema = new Schema(
+  {
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
+    title: { type: String, required: [true, '伏笔名称不能为空'], trim: true },
+    status: { type: String, enum: ['未回收', '已回收', '弃用'], default: '未回收' },
+    plantedChapter: { type: String, default: '' },
+    payoffChapter: { type: String, default: '' },
+    content: { type: String, default: '' },
+    notes: { type: String, default: '' },
+  },
+  baseOpts
+);
+
+/* ------------------------------ 资料库 ------------------------------ */
+const libraryItemSchema = new Schema(
+  {
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
+    title: { type: String, required: [true, '资料标题不能为空'], trim: true },
+    category: {
+      type: String,
+      enum: ['大纲', '设定', '素材', '史实·海战', '史实·人物', '史实·制度', '史实·金融', '考据·勋贵', '其他'],
+      default: '其他',
+    },
+    source: { type: String, default: '' },
+    url: { type: String, default: '' },
+    tags: { type: String, default: '' },
+    excerpt: { type: String, required: [true, '内容摘录不能为空'], default: '' },
+    note: { type: String, default: '' },
+  },
+  baseOpts
+);
+
+/* ------------------------------ 记忆库 ------------------------------ */
+const memorySchema = new Schema(
+  {
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
+    type: { type: String, enum: ['章节摘要', '世界状态', '角色状态', '剧情决策', '写作约定'], default: '章节摘要' },
+    date: { type: String, default: '' },
+    title: { type: String, required: [true, '记忆标题不能为空'], trim: true },
+    content: { type: String, required: [true, '记忆内容不能为空'], default: '' },
+    tags: { type: String, default: '' },
+  },
+  baseOpts
+);
+
+export const Project = mongoose.model('Project', projectSchema);
+export const Chapter = mongoose.model('Chapter', chapterSchema);
+export const Character = mongoose.model('Character', characterSchema);
+export const Setting = mongoose.model('Setting', settingSchema);
+export const Timeline = mongoose.model('Timeline', timelineSchema);
+export const Foreshadow = mongoose.model('Foreshadow', foreshadowSchema);
+export const LibraryItem = mongoose.model('LibraryItem', libraryItemSchema);
+export const Memory = mongoose.model('Memory', memorySchema);
+
+export const MODELS = {
+  Project,
+  Chapter,
+  Character,
+  Setting,
+  Timeline,
+  Foreshadow,
+  LibraryItem,
+  Memory,
+};
+
+// 删除作品时需要清理的全部子集合
+export const CHILD_MODELS = [Chapter, Character, Setting, Timeline, Foreshadow, LibraryItem, Memory];
