@@ -93,82 +93,10 @@ async function deleteChapter() {
 }
 
 /* ---------- AI 补全空字段（DeepSeek） ---------- */
-
-// 通用：把一组空字段交给 DeepSeek 按 JSON 补全（每个字段 15—90 字），返回成功补全的字段数
-async function fillFields(p, sc, filled, empty) {
-  const system =
-    `你是网络小说《${p.title || '未命名'}》的设定助手，负责补全资料卡片的空缺字段。` +
-    `时代：${p.era || '晚明'}。` +
-    (p.logline ? `梗概：${p.logline}` : '') +
-    '要求：内容具体、有画面、符合晚明（天启年间）背景与小说设定；不写空话套话；每个字段 15—90 字；与已有字段保持一致，不得矛盾；不编造与历史明显冲突的官职或年代。';
-  const filledTxt = filled.map(({ f, v }) => `- ${f.label}：${truncate(v, 300)}`).join('\n');
-  const prompt =
-    `卡片类型：${sc.title}\n` +
-    (filledTxt ? `已有字段（不要输出，只作为依据）：\n${filledTxt}\n` : '') +
-    `需要补全的字段（只输出这些字段）：\n` +
-    empty.map((f) => `- ${f.k}（${f.label}${f.ph ? '，' + f.ph : ''}）`).join('\n') +
-    `\n只返回一个 JSON 对象，key 为字段名，value 为补全后的字符串；不要输出已有字段，不要 markdown 代码块，不要解释。`;
-  const res = await api.post('/ai/chat', { system, prompt, json: true, temperature: 0.9, max_tokens: 1200 });
-  let raw = String(res.content || '').trim();
-  raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
-  let obj = null;
-  try {
-    obj = JSON.parse(raw);
-  } catch (e) {
-    const m = raw.match(/\{[\s\S]*\}/);
-    if (m) {
-      try {
-        obj = JSON.parse(m[0]);
-      } catch (e2) {
-        obj = null;
-      }
-    }
-  }
-  if (!obj || typeof obj !== 'object') throw new Error('AI 返回格式无法解析，请重试');
-  let n = 0;
-  for (const f of empty) {
-    const v = obj[f.k];
-    if (typeof v === 'string' && v.trim()) {
-      form[f.k] = v.trim();
-      n++;
-    }
-  }
-  return n;
-}
-
-// 世界观设定：把「设定内容(content)」扩充/优化到 500 字以上（空则从零撰写，短则原地扩充）
-async function aiExpandSettingContent(p, curContent) {
-  const title = String(form.title || '').trim();
-  const cat = String(form.category || '').trim();
-  const tags = String(form.tags || '').trim();
-  const source = String(form.source || '').trim();
-  const system =
-    `你是长篇历史小说《${p.title || '未命名'}》的世界观设定撰稿人。` +
-    `时代背景：${p.era || '晚明（天启年间）'}。` +
-    '要求：内容硬核、具体、有画面感，能被后续章节直接调用；严格符合晚明（天启二年 1622 前后）史实与本书金融海商主线；不写空话套话；语言克制、去 AI 味；不编造与历史明显冲突的官职、年份、物价与制度。';
-  const prompt =
-    `请为下面这条「世界观设定」撰写【设定内容】，硬性要求：正文不少于 500 个汉字（只多不少，务必写到 500 字以上再收尾）。\n` +
-    `设定标题：${title || '（无标题，请自行拟定主题）'}\n` +
-    (cat ? `分类：${cat}\n` : '') +
-    (tags ? `标签：${tags}\n` : '') +
-    (source ? `来源/依据：${source}\n` : '') +
-    (curContent
-      ? `已有内容（在其基础上扩充、细化、补足到 500 字以上，不得删除或推翻已有要点，不得与已有信息矛盾）：\n${curContent}\n`
-      : '（当前内容为空，请依据标题与分类从零撰写）') +
-    `\n输出要求：直接输出设定内容正文即可，不要标题、不要序号、不要 markdown、不要任何解释性文字。`;
-  const res = await api.post('/ai/chat', { system, prompt, json: false, temperature: 0.8, max_tokens: 2400 });
-  const text = String(res.content || '').trim();
-  if (!text) throw new Error('AI 返回空内容');
-  form.content = text;
-}
-
 async function aiFill() {
   if (aiBusy.value) return;
   const sc = schema.value;
   if (!sc) return;
-  const p = store.project || {};
-  const isSetting = store.modal.type === 'setting';
-
   const filled = [];
   const empty = [];
   for (const f of sc.fields) {
@@ -176,43 +104,58 @@ async function aiFill() {
     if (f.k === 'url') continue;
     if (store.modal.type === 'memory' && f.k === 'date') continue;
     const v = String(form[f.k] === undefined || form[f.k] === null ? '' : form[f.k]).trim();
-    if (v) filled.push({ f, v });
+    if (v) filled.push(`- ${f.label}：${truncate(v, 300)}`);
     else empty.push(f);
   }
-
-  // ===== 世界观：设定内容每次优化/扩充到 500 字以上 =====
-  if (isSetting) {
-    const curContent = String(form.content === undefined || form.content === null ? '' : form.content).trim();
-    const needExpand = curContent.length < 500;
-    const otherEmpty = empty.filter((f) => f.k !== 'content');
-    if (!needExpand && !otherEmpty.length) {
-      store.toast('设定内容已达 500 字以上，且无空字段，无需补全');
-      return;
-    }
-    aiBusy.value = true;
-    try {
-      if (needExpand) await aiExpandSettingContent(p, curContent);
-      if (otherEmpty.length) await fillFields(p, sc, filled, otherEmpty);
-      const msgs = [];
-      if (needExpand) msgs.push('设定内容已扩充到 500 字以上');
-      if (otherEmpty.length) msgs.push(`补全 ${otherEmpty.length} 个空字段`);
-      store.toast(msgs.join('，') + '。确认或修改后点「保存」');
-    } catch (e) {
-      store.toast('AI 补全失败：' + (e.message || '未知错误'), 'err');
-    } finally {
-      aiBusy.value = false;
-    }
-    return;
-  }
-
-  // ===== 其他类型：只补全空字段 =====
   if (!empty.length) {
     store.toast('没有空字段可以补全');
     return;
   }
   aiBusy.value = true;
   try {
-    const n = await fillFields(p, sc, filled, empty);
+    const p = store.project || {};
+    const system =
+      `你是网络小说《${p.title || '未命名'}》的设定助手，负责补全资料卡片的空缺字段。` +
+      `时代：${p.era || '晚明'}。` +
+      (p.logline ? `梗概：${p.logline}` : '') +
+      '要求：内容具体、有画面、符合晚明（天启年间）背景与小说设定；不写空话套话；每个字段 15—90 字；与已有字段保持一致，不得矛盾；不编造与历史明显冲突的官职或年代。';
+    const prompt =
+      `卡片类型：${sc.title}\n` +
+      (filled.length ? `已有字段（不要输出，只作为依据）：\n${filled.join('\n')}\n` : '') +
+      `需要补全的字段（只输出这些字段）：\n` +
+      empty.map((f) => `- ${f.k}（${f.label}${f.ph ? '，' + f.ph : ''}）`).join('\n') +
+      `\n只返回一个 JSON 对象，key 为字段名，value 为补全后的字符串；不要输出已有字段，不要 markdown 代码块，不要解释。`;
+    const res = await api.post('/ai/chat', { system, prompt, json: true, temperature: 0.9, max_tokens: 1200 });
+    let raw = String(res.content || '').trim();
+    raw = raw
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/```\s*$/i, '')
+      .trim();
+    let obj = null;
+    try {
+      obj = JSON.parse(raw);
+    } catch (e) {
+      const m = raw.match(/\{[\s\S]*\}/);
+      if (m) {
+        try {
+          obj = JSON.parse(m[0]);
+        } catch (e2) {
+          obj = null;
+        }
+      }
+    }
+    if (!obj || typeof obj !== 'object') {
+      store.toast('AI 返回格式无法解析，请重试', 'err');
+      return;
+    }
+    let n = 0;
+    for (const f of empty) {
+      const v = obj[f.k];
+      if (typeof v === 'string' && v.trim()) {
+        form[f.k] = v.trim();
+        n++;
+      }
+    }
     if (n) store.toast(`AI 已补全 ${n} 个字段，确认或修改后点「保存」`);
     else store.toast('AI 没有返回可用的字段，请重试', 'err');
   } catch (e) {
@@ -270,10 +213,10 @@ async function aiEnrichLibrary() {
             v-if="aiEnabled"
             class="btn btn-sm btn-ai"
             :disabled="aiBusy"
-            :title="store.modal.type === 'setting' ? '让 DeepSeek 补全空字段，并把「设定内容」扩充/优化到 500 字以上（已有要点保留、不推翻）' : '让 DeepSeek 补全表单里还空着的字段（已有内容不动）'"
+            title="让 DeepSeek 补全表单里还空着的字段（已有内容不动）"
             @click="aiFill"
           >
-            {{ aiBusy ? 'AI 处理中…' : store.modal.type === 'setting' ? '✦ AI 补全 / 优化设定' : '✦ AI 补全空字段' }}
+            {{ aiBusy ? 'AI 补全中…' : '✦ AI 补全空字段' }}
           </button>
           <button
             v-if="libraryEnrichEnabled"

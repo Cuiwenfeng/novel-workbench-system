@@ -213,19 +213,6 @@ code{font-family:var(--font-mono);color:var(--cyan)}
 .chapter-body{flex:1;min-height:0;resize:none;background:rgba(5,9,18,.62);border:1px solid var(--line);border-radius:12px;color:#e9f2ff;padding:24px 28px;font-family:var(--font-serif);font-size:17px;line-height:2.05;letter-spacing:.02em;outline:none;width:100%;margin-top:12px;transition:border-color .15s}
 .chapter-body:focus{border-color:rgba(62,230,255,.45);box-shadow:0 0 0 3px rgba(62,230,255,.07)}
 .chapter-body::placeholder{color:var(--dim);font-style:italic}
-/* ---- md-editor-v3（正文 Markdown 编辑器）---- */
-.chapter-body-md{flex:1;min-height:0;display:flex;flex-direction:column;margin-top:12px;border:1px solid var(--line);border-radius:12px;background:rgba(5,9,18,.62);overflow:hidden;transition:border-color .15s}
-.chapter-body-md:focus-within{border-color:rgba(62,230,255,.45);box-shadow:0 0 0 3px rgba(62,230,255,.07)}
-.chapter-body-md .md-editor{height:100%;background:transparent;border:none}
-.chapter-body-md .md-editor.md-editor-dark{background-color:transparent}
-.chapter-body-md .md-editor-toolbar-wrapper{background:rgba(10,16,28,.72);border-bottom:1px solid var(--line)}
-.chapter-body-md .md-editor-content{background:transparent}
-.chapter-body-md .md-editor-content .cm-editor{background:transparent;font-family:var(--font-serif);font-size:17px;line-height:2.05;letter-spacing:.02em}
-.chapter-body-md .md-editor-content .cm-editor .cm-content{font-family:var(--font-serif);padding:14px 20px;caret-color:var(--cyan);color:#e9f2ff}
-.chapter-body-md .md-editor-content .cm-editor .cm-line{padding:0 4px}
-.chapter-body-md .md-editor-content .cm-editor .cm-placeholder{color:var(--dim);font-style:italic}
-.chapter-body-md .md-editor-content .cm-editor .cm-scroller{font-family:inherit}
-.chapter-body-md .md-editor .md-editor-footer{background:rgba(10,16,28,.55);border-top:1px solid var(--line)}
 .summary-box{margin-top:10px;display:flex;flex-direction:column;gap:5px}
 .summary-box label{font-size:11.5px;color:var(--muted);letter-spacing:.06em}
 .chapter-summary{resize:vertical;background:rgba(5,9,18,.5);border:1px solid var(--line);border-radius:10px;color:#c9daef;padding:10px 14px;font-size:13px;line-height:1.7;outline:none;font-family:inherit;height:72px;min-height:52px}
@@ -295,30 +282,6 @@ select.inp{cursor:pointer}
 .modal-body .field.full{grid-column:1/-1}
 .modal-foot{display:flex;justify-content:flex-end;align-items:center;gap:10px;padding:14px 22px;border-top:1px solid var(--line)}
 .modal-foot .foot-left{margin-right:auto}
-/* ---- 新增人物弹窗 ---- */
-.btn-char{background:rgba(255,200,87,.12);color:#ffd77a;border:1px solid rgba(255,200,87,.35)}
-.btn-char:hover{background:rgba(255,200,87,.22)}
-.char-modal{width:min(820px,95vw)}
-.char-body{display:flex;flex-direction:column;gap:16px;padding:18px 22px;overflow-y:auto}
-.char-top{display:flex;flex-direction:column;gap:10px}
-.char-kind-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.char-label{font-size:12.5px;color:var(--muted)}
-.char-kind-row .chip{cursor:pointer;padding:5px 14px;font-size:12.5px;border-radius:8px;user-select:none;transition:all .12s}
-.char-kind-row .chip.on{background:rgba(62,230,255,.16);color:#dff4ff;border-color:rgba(62,230,255,.5);box-shadow:0 0 10px rgba(62,230,255,.15)}
-.char-need-row{display:flex;gap:10px}
-.char-need-input{flex:1;background:rgba(5,9,18,.6);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:9px 12px;font-size:13px;outline:none}
-.char-need-input:focus{border-color:var(--cyan)}
-.char-form{display:flex;flex-direction:column;gap:12px}
-.char-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.char-grid label,.char-full{display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted)}
-.char-grid input,.char-grid select,.char-full textarea{background:rgba(5,9,18,.6);border:1px solid var(--line);border-radius:10px;color:var(--text);padding:8px 11px;font-size:13px;outline:none;width:100%;font-family:inherit}
-.char-grid input:focus,.char-grid select:focus,.char-full textarea:focus{border-color:var(--cyan)}
-.char-full textarea{resize:vertical}
-.req{color:var(--red);margin-left:2px}
-.char-foot{display:flex;justify-content:flex-end;align-items:center;gap:10px;padding-top:4px}
-.char-write-opt{margin-right:auto;display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted);cursor:pointer;user-select:none}
-.char-write-opt input{accent-color:var(--cyan);cursor:pointer;width:15px;height:15px}
-.char-write-opt:hover{color:var(--text)}
 
 /* ============ 数据页 ============ */
 .vault-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}

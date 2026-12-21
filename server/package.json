@@ -17,7 +17,6 @@
     "iconv-lite": "^0.7.3",
     "mammoth": "^1.13.1",
     "mongoose": "^8.9.5",
-    "multer": "^2.5.0",
-    "socks-proxy-agent": "^10.1.0"
+    "multer": "^2.5.0"
   }
 }

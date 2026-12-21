@@ -4,24 +4,12 @@ import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import { useAppStore } from '../store.js';
 import { api } from '../api.js';
 import { countWords, dateStr, timeStr, fmtNum, fmtTime, copyText, truncate } from '../utils.js';
-import { MdEditor } from 'md-editor-v3';
-import 'md-editor-v3/lib/style.css';
 
 const store = useAppStore();
 const router = useRouter();
 
 const ch = computed(() => store.activeChapter || null);
 const readMin = computed(() => Math.max(1, Math.round(countWords(ch.value ? ch.value.content : '') / 400)));
-
-/* ---------- Markdown 编辑器（md-editor-v3）---------- */
-const mdEditorRef = ref(null);
-// 面向小说写作精简过的工具栏：只保留正文排版常用项
-const mdToolbars = [
-  'bold', 'underline', 'italic', 'strikeThrough', 'title', 'quote',
-  'unorderedList', 'orderedList', 'task', '-',
-  'revoke', 'next', '=', 'pageFullscreen', 'fullscreen', 'catalog',
-];
-const mdEditorPlaceholder = '从这里开始写……（点右上角「✦ AI 助手」全库起稿，或点「💬 讨论改稿」边写边聊、随时修改正文）';
 
 /* ---------- 全库资料串联状态 ---------- */
 const dbSources = computed(() => [
@@ -131,11 +119,11 @@ async function flushNow() {
 }
 
 /* ---------- 输入处理 ---------- */
-function onBodyChange(v) {
+function onBodyInput(e) {
   const c = ch.value;
   if (!c) return;
   const oldWc = countWords(c.content);
-  c.content = v;
+  c.content = e.target.value;
   const newWc = countWords(c.content);
   c.wordCount = newWc;
   // 本地即时反馈今日码字；服务端 PATCH 返回的 dailyLog 会覆盖为权威值
@@ -170,8 +158,8 @@ async function onStatusChange(e) {
     await api.patch(`/projects/${store.currentId}/chapters/${c.id}`, { status });
     store.saveLabel = '已自动保存 ' + timeStr();
     if (status === '定稿') {
-      store.toast('已定稿，正在同步本章（人物库 / 时间线 / 摘要）…');
-      syncChapter(true);
+      store.toast('已定稿，正在同步本章时间线…');
+      syncCurrentTimeline(true);
     }
   } catch (err) {
     c.status = prev;
@@ -235,105 +223,6 @@ const ai = reactive({
 let planSeq = 0;
 const aiSummaryBusy = ref(false);
 const tlBusy = ref(false);
-
-/* ---------- 新增人物（根据剧情 AI 生成，可编辑后写入人物库） ---------- */
-const CHAR_KINDS = ['路人', '配角', '主角团'];
-const charDlg = reactive({
-  open: false,
-  kind: '路人',
-  roleNeed: '',
-  loading: false,
-  saving: false,
-  writeInChapter: true,
-  error: '',
-  meta: '',
-  f: { name: '', alias: '', role: '', camp: '', status: '在场', age: '', appearance: '', personality: '', relations: '', firstChapter: '', tags: '', notes: '' },
-});
-
-function openCharDlg() {
-  if (!ch.value) return;
-  const c = ch.value;
-  charDlg.error = '';
-  charDlg.meta = '';
-  charDlg.roleNeed = '';
-  charDlg.writeInChapter = true;
-  charDlg.f = { name: '', alias: '', role: '', camp: '', status: '在场', age: '', appearance: '', personality: '', relations: '', firstChapter: c.title || '', tags: '', notes: '' };
-  charDlg.open = true;
-}
-
-function closeCharDlg() {
-  if (charDlg.loading || charDlg.saving) return;
-  charDlg.open = false;
-}
-
-async function genCharacter() {
-  const c = ch.value;
-  if (!c || charDlg.loading) return;
-  charDlg.loading = true;
-  charDlg.error = '';
-  charDlg.meta = '';
-  try {
-    await flushNow();
-    const res = await api.post(`/projects/${store.currentId}/ai/character`, {
-      kind: charDlg.kind,
-      roleNeed: charDlg.roleNeed.trim(),
-      chapterId: c.id,
-    });
-    charDlg.f = { ...charDlg.f, ...(res.fields || {}) };
-    if (!charDlg.f.firstChapter) charDlg.f.firstChapter = c.title || '';
-    const u = res.usage || {};
-    charDlg.meta = `模型 ${res.model || 'deepseek'} · 消耗 ${fmtNum((u.prompt_tokens || 0) + (u.completion_tokens || 0))} tokens`;
-  } catch (e) {
-    charDlg.error = e.message || '生成失败';
-  } finally {
-    charDlg.loading = false;
-  }
-}
-
-async function saveCharacter() {
-  const c = ch.value;
-  const name = String(charDlg.f.name || '').trim();
-  if (!name) {
-    store.toast('请先填人物姓名（可点「AI 生成」自动起名）', 'err');
-    return;
-  }
-  if (!c || charDlg.saving) return;
-  charDlg.saving = true;
-  try {
-    await flushNow();
-    await api.post(`/projects/${store.currentId}/characters`, { ...charDlg.f, name });
-    await store.reload('characters');
-
-    let wrote = false;
-    if (charDlg.writeInChapter) {
-      try {
-        const res = await api.post(`/projects/${store.currentId}/ai/character/entrance`, {
-          chapterId: c.id,
-          kind: charDlg.kind,
-          character: { ...charDlg.f, name },
-        });
-        const text = String(res.text || '').trim();
-        if (text) {
-          pushUndo(c, `新增人物「${name}」出场`);
-          const base = c.content.replace(/\s+$/, '');
-          applyBodyContent(c, (base ? base + '\n\n' : '') + text);
-          await flushNow();
-          wrote = true;
-        }
-      } catch (err) {
-        store.toast(`人物「${name}」已入库，但写入本章正文失败：${err.message}`, 'err');
-      }
-    }
-
-    charDlg.open = false;
-    if (wrote) store.toast(`已添加「${name}」到人物库，并在本章自然出场（可点「↶ 撤回」还原正文）`);
-    else store.toast(`已添加人物「${name}」到人物库`);
-  } catch (e) {
-    store.toast('保存失败：' + e.message, 'err');
-  } finally {
-    charDlg.saving = false;
-  }
-}
 
 const activeAiTask = computed(() => AI_TASKS.find((x) => x.k === ai.task) || AI_TASKS[0]);
 
@@ -567,17 +456,12 @@ watch(
   }
 );
 
-function onEditorSelect() {
-  let picked = '';
-  try {
-    const editor = mdEditorRef.value;
-    if (editor && typeof editor.getSelectedText === 'function') {
-      picked = editor.getSelectedText() || '';
-    }
-  } catch (err) {
-    picked = '';
-  }
-  picked = String(picked).trim();
+function onEditorSelect(e) {
+  const el = e && e.target;
+  if (!el) return;
+  const start = el.selectionStart || 0;
+  const end = el.selectionEnd || 0;
+  const picked = end > start ? String(el.value || '').slice(start, end).trim() : '';
   discuss.liveSelection = picked.length >= 2 ? picked : '';
 }
 
@@ -743,39 +627,27 @@ async function aiSummarize() {
   }
 }
 
-/* ---------- 章节统一同步（写完一章后：人物库 / 时间线 / 摘要 / 大纲影响 一次同步） ---------- */
-async function syncChapter(auto = false) {
+/* ---------- 同步本章时间线（AI 从正文 / 摘要提取故事事件） ---------- */
+async function syncCurrentTimeline(auto = false) {
   const c = ch.value;
   if (!c || tlBusy.value) return;
   if (!(c.content || '').trim() && !(c.summary || '').trim()) {
-    if (!auto) store.toast('本章还没有正文或摘要，无法同步', 'err');
+    if (!auto) store.toast('本章还没有正文或摘要，无法同步时间线', 'err');
     return;
   }
   tlBusy.value = true;
   try {
     await flushNow();
-    const res = await api.post(`/projects/${store.currentId}/ai/chapter-sync`, { chapterId: c.id });
-    if (res.skipped) {
-      if (!auto) store.toast('本章内容未变化，人物 / 时间线 / 摘要均已是同步状态');
-      return;
+    const res = await api.post(`/projects/${store.currentId}/timeline/sync`, { chapterId: c.id });
+    await store.reload('timeline');
+    if (res.chaptersSkipped) {
+      store.toast('本章时间线已是最新（内容未变化）');
+    } else {
+      const src = res.events && res.events[0] ? res.events[0].source : '';
+      store.toast(`已同步本章时间线：${res.created || 0} 条事件${src ? '（' + src + '）' : ''}`);
     }
-    // 刷新受影响的集合（人物、时间线、记忆）；摘要后端已写库，本地同步显示即可
-    const needChars = (res.newCharacters && res.newCharacters.length) || (res.characterUpdates && res.characterUpdates.length);
-    await Promise.all([
-      needChars ? store.reload('characters') : Promise.resolve(),
-      store.reload('timeline'),
-      res.memory ? store.reload('memory') : Promise.resolve(),
-    ]);
-    if (res.summaryUpdated) c.summary = res.summary;
-    const parts = [];
-    if (res.newCharacters && res.newCharacters.length) parts.push(`新增人物 ${res.newCharacters.length} 人（${res.newCharacters.join('、')}）`);
-    if (res.characterUpdates && res.characterUpdates.length) parts.push(`人物状态更新 ${res.characterUpdates.length} 人`);
-    if (res.timeline && res.timeline.created) parts.push(`时间线 ${res.timeline.created} 条`);
-    if (res.summaryUpdated) parts.push('本章摘要已更新');
-    if (res.memory) parts.push('大纲影响已记入记忆');
-    store.toast(parts.length ? `已同步本章：${parts.join('；')}` : '本章暂无可同步的新增内容');
   } catch (e) {
-    store.toast('章节同步失败：' + (e.message || '未知错误'), 'err');
+    store.toast('时间线同步失败：' + (e.message || '未知错误'), 'err');
   } finally {
     tlBusy.value = false;
   }
@@ -785,10 +657,6 @@ async function syncChapter(auto = false) {
 function onKeydown(e) {
   if (e.key === 'Escape' && ai.open) {
     closeAi();
-    return;
-  }
-  if (e.key === 'Escape' && charDlg.open) {
-    closeCharDlg();
     return;
   }
   if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 's') {
@@ -872,7 +740,6 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
             ↶ 撤回
           </button>
           <button class="btn btn-sm" @click="store.openModal('chapter', ch)">章节设置</button>
-          <button class="btn btn-sm btn-char" title="根据当前剧情 AI 生成一个路人/配角/主角团人物，合理不突兀，保存进人物库" @click="openCharDlg">＋ 人物</button>
           <button class="btn btn-sm btn-ai" title="串联全库资料：续写 / 写初稿 / 润色 / 一致性检查" @click="openAi">✦ AI 助手</button>
           <button
             class="btn btn-sm btn-discuss"
@@ -882,28 +749,24 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
           >
             💬 讨论改稿<span v-if="discuss.messages.length" class="btn-badge">{{ discuss.messages.length }}</span>
           </button>
-          <button class="btn btn-sm" :disabled="tlBusy" title="写完本章后一键同步：AI 分析本章正文，自动把新人物写入人物库（含死亡/离场状态变化）、提取故事事件写时间线、更新本章摘要，并记下对大纲的影响" @click="syncChapter(false)">
-            {{ tlBusy ? '同步中…' : '⟳ 同步本章' }}
+          <button class="btn btn-sm" :disabled="tlBusy" title="用 AI 从本章正文（无正文时用摘要）提取时间线事件，写入「时间线 → 故事线」" @click="syncCurrentTimeline(false)">
+            {{ tlBusy ? '同步中…' : '⟳ 时间线' }}
           </button>
           <button class="btn btn-sm btn-pink" @click="goContext">⚡ 上下文包</button>
           <button class="btn btn-sm" title="隐藏侧栏进入专注写作" @click="store.focus = !store.focus">◎ 专注</button>
         </div>
 
-        <div class="chapter-body-md" @mouseup="onEditorSelect" @keyup="onEditorSelect">
-          <MdEditor
-            ref="mdEditorRef"
-            editorId="chapter-body-editor"
-            :modelValue="ch.content"
-            theme="dark"
-            :preview="false"
-            :toolbars="mdToolbars"
-            :footers="[]"
-            :placeholder="mdEditorPlaceholder"
-            @onChange="onBodyChange"
-            @onFocus="onEditorSelect"
-            @onBlur="onEditorSelect"
-          />
-        </div>
+        <textarea
+          id="chapter-body"
+          class="chapter-body"
+          spellcheck="false"
+          placeholder="从这里开始写……（点右上角「✦ AI 助手」全库起稿，或点「💬 讨论改稿」边写边聊、随时修改正文）"
+          :value="ch.content"
+          @input="onBodyInput"
+          @mouseup="onEditorSelect"
+          @keyup="onEditorSelect"
+          @select="onEditorSelect"
+        ></textarea>
 
         <div class="summary-box">
           <div class="summary-head">
@@ -1252,81 +1115,6 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
               <span class="hint" style="align-self: center; margin-left: auto">{{ fmtNum(countWords(ai.result)) }} 字（可先在上方修改）</span>
             </div>
           </template>
-        </div>
-      </div>
-    </div>
-
-    <!-- 新增人物弹窗 -->
-    <div v-if="charDlg.open" class="modal-mask" @click.self="closeCharDlg">
-      <div class="modal char-modal" role="dialog" aria-modal="true">
-        <div class="modal-head">
-          <h2>＋ 新增人物 · {{ ch.title }}</h2>
-          <button class="icon-btn" title="关闭 (Esc)" @click="closeCharDlg">✕</button>
-        </div>
-        <div class="modal-body char-body">
-          <div class="char-top">
-            <div class="char-kind-row">
-              <span class="char-label">人物类型</span>
-              <button
-                v-for="k in CHAR_KINDS"
-                :key="k"
-                class="chip"
-                :class="{ on: charDlg.kind === k }"
-                @click="charDlg.kind = k"
-              >
-                {{ k }}
-              </button>
-            </div>
-            <div class="char-need-row">
-              <input
-                v-model="charDlg.roleNeed"
-                class="char-need-input"
-                placeholder="这个人的作用（可空，如：给主角传话的码头小贩只用一次 / 主角团的账房副手）"
-                @keydown.enter.prevent="genCharacter"
-              />
-              <button class="btn btn-sm btn-char" :disabled="charDlg.loading" @click="genCharacter">
-                {{ charDlg.loading ? '生成中…' : '✦ AI 生成' }}
-              </button>
-            </div>
-            <div v-if="charDlg.loading" class="ai-loading" style="padding: 4px 0">
-              <div class="loader"></div>
-              <span>正在根据当前剧情与全库人物，生成一个合理不突兀的{{ charDlg.kind }}…</span>
-            </div>
-            <div v-if="charDlg.error" class="ai-error">⚠ {{ charDlg.error }}</div>
-            <div v-if="charDlg.meta" class="hint">{{ charDlg.meta }}</div>
-          </div>
-
-          <div class="char-form">
-            <div class="char-grid">
-              <label>姓名<span class="req">*</span><input v-model="charDlg.f.name" placeholder="如：王更夫" /></label>
-              <label>字号 / 别称<input v-model="charDlg.f.alias" placeholder="可空" /></label>
-              <label>身份 / 职业<input v-model="charDlg.f.role" placeholder="如：吴淞口更夫" /></label>
-              <label>阵营 / 归属<input v-model="charDlg.f.camp" placeholder="如：松江府市井" /></label>
-              <label>状态
-                <select v-model="charDlg.f.status">
-                  <option v-for="s in ['在场', '离场', '死亡']" :key="s" :value="s">{{ s }}</option>
-                </select>
-              </label>
-              <label>年龄<input v-model="charDlg.f.age" placeholder="如：40" /></label>
-              <label>首次出场<input v-model="charDlg.f.firstChapter" placeholder="如：第1章 遗物" /></label>
-              <label>标签<input v-model="charDlg.f.tags" placeholder="逗号分隔，如：路人,松江" /></label>
-            </div>
-            <label class="char-full">外貌 / 标志物<textarea v-model="charDlg.f.appearance" rows="2" placeholder="1 句，给一个可记住的细节"></textarea></label>
-            <label class="char-full">性格<textarea v-model="charDlg.f.personality" rows="2"></textarea></label>
-            <label class="char-full">人物关系<textarea v-model="charDlg.f.relations" rows="2" placeholder="一句话，或「无」"></textarea></label>
-            <label class="char-full">作者备注<textarea v-model="charDlg.f.notes" rows="2" placeholder="怎么用、何时退场或成长"></textarea></label>
-          </div>
-
-          <div class="char-foot">
-            <label class="char-write-opt" title="保存后由 AI 根据本章剧情与文风，写一段该人物自然出场的正文，追加到本章末尾（可用顶部「↶ 撤回」还原）">
-              <input type="checkbox" v-model="charDlg.writeInChapter" />
-              <span>同时让「{{ charDlg.f.name || '该人物' }}」在本章正文自然出场</span>
-            </label>
-            <button class="btn" :disabled="charDlg.loading || charDlg.saving" @click="closeCharDlg">取消</button>
-            <button class="btn btn-neon" :disabled="charDlg.loading || charDlg.saving" @click="saveCharacter">
-              {{ charDlg.saving ? '保存并写入中…' : (charDlg.writeInChapter ? '＋ 入库并写入本章' : '＋ 保存到人物库') }}
-            </button>
-          </div>
         </div>
       </div>
     </div>
