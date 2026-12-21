@@ -18,6 +18,7 @@
     "mammoth": "^1.13.1",
     "mongoose": "^8.9.5",
     "multer": "^2.5.0",
+    "socks": "^2.8.11",
     "socks-proxy-agent": "^10.1.0"
   }
 }
