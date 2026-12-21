@@ -9,6 +9,7 @@ import entitiesRouter from './routes/entities.js';
 import contextRouter from './routes/context.js';
 import exportRouter from './routes/export.js';
 import uploadRouter from './routes/upload.js';
+import auditRouter from './routes/audit.js';
 import { aiPublicRouter, aiProjectRouter } from './routes/ai.js';
 import { loadProject } from './middleware.js';
 
@@ -39,6 +40,8 @@ export function createApp() {
   app.use('/api/projects/:pid', loadProject, exportRouter);
   // 资料库文件上传（multipart：txt / md / json / csv / docx → 解析为资料条目）
   app.use('/api/projects/:pid', loadProject, uploadRouter);
+  // 全书健康体检（零 token：字数/硬校验/伏笔雷达/人物失踪/跨章算术冲突）
+  app.use('/api/projects/:pid', loadProject, auditRouter);
   // AI 辅助（DeepSeek）：公共接口 /api/ai/* 与项目级接口 /api/projects/:pid/ai/*
   app.use('/api/ai', aiPublicRouter);
   app.use('/api/projects/:pid', loadProject, aiProjectRouter);

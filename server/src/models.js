@@ -75,6 +75,9 @@ const chapterSchema = new Schema(
     wordCount: { type: Number, default: 0 },
     writingPlan: { type: String, default: '' },
     writingPlanHash: { type: String, default: '' },
+    // 结构化事实快照（JSON Fact Sheet）：时间/地点/银钱/债务/物品/各角色状态与已知信息，供下一章精准承接
+    stateSnapshot: { type: Schema.Types.Mixed, default: null },
+    stateSnapshotHash: { type: String, default: '' },
     discussions: { type: [discussionMsgSchema], default: () => [] },
   },
   baseOpts
@@ -177,8 +180,22 @@ const memorySchema = new Schema(
   baseOpts
 );
 
+const chapterRevisionSchema = new Schema(
+  {
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
+    chapterId: { type: String, required: true, index: true },
+    label: { type: String, default: '手动快照' },
+    title: { type: String, default: '' },
+    content: { type: String, default: '' },
+    summary: { type: String, default: '' },
+    wordCount: { type: Number, default: 0 },
+  },
+  baseOpts
+);
+
 export const Project = mongoose.model('Project', projectSchema);
 export const Chapter = mongoose.model('Chapter', chapterSchema);
+export const ChapterRevision = mongoose.model('ChapterRevision', chapterRevisionSchema);
 export const Character = mongoose.model('Character', characterSchema);
 export const Setting = mongoose.model('Setting', settingSchema);
 export const Timeline = mongoose.model('Timeline', timelineSchema);
@@ -189,6 +206,7 @@ export const Memory = mongoose.model('Memory', memorySchema);
 export const MODELS = {
   Project,
   Chapter,
+  ChapterRevision,
   Character,
   Setting,
   Timeline,
@@ -198,4 +216,4 @@ export const MODELS = {
 };
 
 // 删除作品时需要清理的全部子集合
-export const CHILD_MODELS = [Chapter, Character, Setting, Timeline, Foreshadow, LibraryItem, Memory];
+export const CHILD_MODELS = [Chapter, ChapterRevision, Character, Setting, Timeline, Foreshadow, LibraryItem, Memory];

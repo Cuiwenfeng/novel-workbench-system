@@ -342,3 +342,245 @@ export function buildMemoryMarkdown(project, data) {
   out.push('');
   return out.join('\n');
 }
+
+/* ================================================================
+ * 章节写作包（紧凑版）—— 给 /ai/plan 与 /ai/write(fromSummary/continue/polish) 用
+ * 只带「写这一章真正用得上」的资料：本章细纲、下一章边界、上一章结尾原文、
+ * 本章出场人物卡、相关设定 / 伏笔 / 时间线、当前状态记忆、硬数字规则。
+ * 不再把 6.7 万字总纲原文整本灌进每次写作调用（那会把关键约束稀释到 8 万 token 里）。
+ * ================================================================ */
+const STOP2 = new Set(['一个', '什么', '这个', '那个', '自己', '我们', '他们', '不是', '没有', '可以', '因为', '所以']);
+
+function bigrams(s) {
+  const t = String(s || '').replace(/[^\u4e00-\u9fa5A-Za-z0-9]/g, '');
+  const out = new Set();
+  for (let i = 0; i < t.length - 1; i++) {
+    const g = t.slice(i, i + 2);
+    if (!STOP2.has(g)) out.add(g);
+  }
+  return out;
+}
+
+export function buildWriteContext(project, data, { chapterId = '', extraText = '' } = {}) {
+  const chapters = data.chapters || [];
+  const characters = data.characters || [];
+  const settings = data.settings || [];
+  const timeline = data.timeline || [];
+  const foreshadow = data.foreshadow || [];
+  const memory = data.memory || [];
+  const idx = chapters.findIndex((x) => x.id === chapterId);
+  const ch = idx >= 0 ? chapters[idx] : null;
+  const prevCh = idx > 0 ? chapters[idx - 1] : null;
+  const nextCh = idx >= 0 && idx < chapters.length - 1 ? chapters[idx + 1] : null;
+
+  const prevBody = prevCh ? String(prevCh.content || '').trim() : '';
+  const prevTail = prevBody ? (prevBody.length > 1600 ? '……' + prevBody.slice(-1600) : prevBody) : '';
+  const hay = [ch && ch.summary, extraText, prevTail, nextCh && nextCh.summary].filter(Boolean).join('\n');
+
+  const out = [];
+  out.push(`# 章节写作包 · 《${project.title}》${project.volume ? ' ' + project.volume : ''}${project.era ? '（' + project.era + '）' : ''}`);
+  if (project.logline) out.push(`- 全书梗概：${project.logline}`);
+  out.push('> 本包只含写这一章真正需要的资料；一切人物、数字、期限、地点、谁知道什么都以本包与细纲为准，不得自行改动或新造。');
+
+  /* 一、本章任务 */
+  out.push('', '## 一、本章细纲（本章必须演完的内容）');
+  if (ch) {
+    out.push(`- 章节：${ch.title}（第 ${idx + 1} / ${chapters.length} 章 · ${ch.status || '草稿'} · 当前 ${countWords(ch.content)} 字）`);
+    out.push(String(ch.summary || '（无细纲，请严格按上一章结尾与下一章边界推进）').trim());
+  } else {
+    out.push('（未指定章节）');
+  }
+  if (nextCh) {
+    out.push('', `## 二、下一章边界（只用来防止抢写；本章绝不能写掉它的核心事件）`);
+    out.push(`下一章：${nextCh.title}\n${String(nextCh.summary || '（无）').trim()}`);
+  }
+
+  /* 上一章结构化状态快照（JSON Fact Sheet，比散文更稳的硬事实锚点） */
+  const prevSnap = prevCh && prevCh.stateSnapshot && typeof prevCh.stateSnapshot === 'object' ? prevCh.stateSnapshot : null;
+  if (prevSnap) {
+    out.push('', '## 上一章结束时的结构化事实快照（硬约束：不得违背）');
+    out.push(formatStateSnapshot(prevSnap));
+  }
+
+  /* 上一章结尾原文 = 最硬的衔接依据 */
+  out.push('', `## ${nextCh ? '三' : '二'}、上一章结尾原文（必须无缝承接；上一章没发生的事不能当已发生）`);
+  if (prevCh) {
+    out.push(`上一章：${prevCh.title}（${countWords(prevCh.content)} 字）`);
+    out.push('<<<上一章结尾开始>>>');
+    out.push(prevTail || `（上一章无正文，仅有摘要：${String(prevCh.summary || '无').trim()}）`);
+    out.push('<<<上一章结尾结束>>>');
+  } else {
+    out.push('（这是全书第一章，无上一章）');
+  }
+
+  /* 出场人物卡 */
+  const cast = [];
+  for (const c of characters) {
+    const names = [c.name, c.alias].filter(Boolean);
+    if (names.some((n) => hay.includes(String(n).trim()))) cast.push(c);
+    else if (String(c.role || '').includes('主角')) cast.push(c);
+  }
+  out.push('', '## 本章出场人物卡（口吻、年龄、身份、关系必须对得上）');
+  if (cast.length) {
+    for (const x of cast.slice(0, 8)) {
+      out.push(`### ${x.name}${x.alias ? '（' + x.alias + '）' : ''}［${x.role || '身份待定'}${x.age ? ' · ' + x.age + ' 岁' : ''} · ${x.status || '在场'}］`);
+      if (x.camp) out.push(`- 阵营：${x.camp}`);
+      if (x.appearance) out.push(`- 外貌：${String(x.appearance).replace(/\n/g, ' ')}`);
+      if (x.personality) out.push(`- 性格：${String(x.personality).replace(/\n/g, ' ')}`);
+      if (x.relations) out.push(`- 关系：${String(x.relations).replace(/\n/g, '；')}`);
+      if (x.tags) out.push(`- 标签：${x.tags}`);
+      if (x.notes) out.push(`- 备注：${String(x.notes).replace(/\n/g, ' ')}`);
+    }
+    out.push('（细纲里点名的次要角色如未建档，可按细纲写，但不得给他们编造重要背景或改变身份。）');
+  } else {
+    out.push('（本章无已建档出场人物；按细纲写，不得新造重要人物。）');
+  }
+
+  /* 相关设定 */
+  const hayGrams = bigrams(hay + ' ' + cast.map((x) => (x.name || '') + (x.role || '')).join(' '));
+  const CORE_SETTING = /借贷|货币|物价|数据核对|行话|市井|丧葬|语言基准|称谓/;
+  const scored = settings.map((s) => {
+    let score = 0;
+    const title = String(s.title || '');
+    for (const g of bigrams(title)) if (hayGrams.has(g)) score += 1;
+    if (CORE_SETTING.test(title)) score += 1.5;
+    if (String(hay).includes(title)) score += 3;
+    return { s, score };
+  }).filter((x) => x.score > 0.5).sort((a, b) => b.score - a.score).slice(0, 5);
+  if (scored.length) {
+    out.push('', '## 相关设定与考据（只摘与本章相关的条目，原文有节选）');
+    for (const { s } of scored) {
+      const content = String(s.content || '').replace(/\n+/g, ' ').trim();
+      out.push(`### ${s.title}${s.category ? ' · ' + s.category : ''}`);
+      out.push(content.length > 480 ? content.slice(0, 480) + '…（节选）' : content);
+    }
+  }
+
+  /* 相关伏笔 */
+  const idxOf = new Map(chapters.map((c, i) => [c.id, i]));
+  const fsHit = (foreshadow || []).filter((f) => {
+    const p = idxOf.has(f.plantedChapter) ? idxOf.get(f.plantedChapter) : -99;
+    const r = idxOf.has(f.payoffChapter) ? idxOf.get(f.payoffChapter) : 999;
+    return (p >= idx - 1 && p <= idx + 2) || (r >= idx && r <= idx + 4) || hay.includes(String(f.title || '').slice(0, 4));
+  });
+  if (fsHit.length) {
+    out.push('', '## 伏笔提醒（未到回收点绝不提前揭晓）');
+    for (const f of fsHit.slice(0, 5)) {
+      out.push(`- 《${f.title}》（${f.status}｜埋设：${chTitle(chapters, f.plantedChapter) || '未关联'}${f.payoffChapter ? ' → 回收：' + (chTitle(chapters, f.payoffChapter) || '未关联') : ''}）：${String(f.content || '').replace(/\n/g, ' ').slice(0, 180)}`);
+    }
+  }
+
+  /* 时间线：上一章故事事件 + 1621—1623 史实锚点 */
+  const storyPrev = timeline.filter((x) => ['正文', '摘要'].includes(x.source) && x.chapterId && prevCh && x.chapterId === prevCh.id);
+  const hist = timeline.filter((x) => !['正文', '摘要'].includes(x.source) && /162[0-3]|天启[一二三]年/.test(String(x.date || '') + String(x.title || '')));
+  if (storyPrev.length || hist.length) {
+    out.push('', '## 时间线锚点（史实是硬边界；故事线是上一章已发生的事）');
+    for (const x of hist.slice(0, 6)) out.push(`- [史实 ${x.date || ''}] ${x.title}${x.content ? '：' + String(x.content).replace(/\n/g, ' ').slice(0, 140) : ''}`);
+    for (const x of storyPrev.slice(0, 8)) out.push(`- [上一章已发生 ${x.date || ''}${x.place ? ' · ' + x.place : ''}] ${x.title}${x.content ? '：' + String(x.content).replace(/\n/g, ' ').slice(0, 120) : ''}`);
+  }
+
+  /* 状态记忆 */
+  const stateMem = memory.filter((m) => m.type === '角色状态' && (hay.includes('崔源') ? String(m.title || '').includes('崔源') || /崔源/.test(String(m.content || '')) : cast.some((c) => String(m.title || '').includes(c.name))));
+  if (stateMem.length) {
+    out.push('', '## 当前状态记忆（人物状态以此为准；如与上一章结尾原文冲突，以上一章结尾原文为准）');
+    for (const m of stateMem.slice(0, 2)) out.push(`- ${m.title}：${String(m.content || '').replace(/\s+/g, ' ').slice(0, 450)}`);
+  }
+
+  /* 硬数字与动态算术核对（不写死利率，完全按当前章节与记忆原文由代码计算） */
+  const arithmeticText = [
+    ch && ch.summary,
+    prevCh && prevCh.summary,
+    ...stateMem.map((m) => m.content || ''),
+    extraText,
+  ].filter(Boolean).join('\n');
+  const arithmeticHints = extractArithmeticHints(arithmeticText);
+
+  out.push(
+    '',
+    '## 硬事实与算术规则（必须遵守）',
+    '- 银钱换算（如无本书另行设定）：1 两 = 10 钱 = 100 分 = 1000 文。',
+    '- **严禁现场心算编精确数字**：钱数、物价、人数、期限、时辰一律以本章细纲、上一章事实快照和上一章结尾原文为准；如出现下方代码预计算结果，以预计算为准。细纲没给精确数字的，宁可用模糊说法（"几十文""几钱银子"），绝不乱编精确数字。',
+    '- 上一章没做过的事（拿钱、见人、答应条件、说过的话）不能当成已发生；上一章做过的事不能写反。人物“谁知道什么”严格按上一章快照与结尾来。',
+    '- 只写细纲给的事件与人物；不新增会推动主线的重要人物、新地名、新设定。日常小人物可点一笔带过。'
+  );
+  if (arithmeticHints.length) {
+    out.push('- 【代码预计算核对】', ...arithmeticHints.map((h) => `  · ${h}`));
+  }
+
+  return out.join('\n');
+}
+
+/* ------------------------------ 结构化状态快照格式化 ------------------------------ */
+export function formatStateSnapshot(snap) {
+  if (!snap || typeof snap !== 'object') return '（无快照）';
+  const lines = [];
+  if (snap.time) lines.push(`- 结束时间：${snap.time}`);
+  if (snap.location) lines.push(`- 结束地点：${snap.location}`);
+  if (snap.cashOnHand) lines.push(`- 主角手头银钱：${snap.cashOnHand}`);
+  if (Array.isArray(snap.debts) && snap.debts.length) lines.push(`- 债务与期限：${snap.debts.join('；')}`);
+  if (Array.isArray(snap.keyItems) && snap.keyItems.length) lines.push(`- 关键物件归属：${snap.keyItems.join('；')}`);
+  if (Array.isArray(snap.characters) && snap.characters.length) {
+    lines.push('- 在场/相关人物状态与认知：');
+    for (const c of snap.characters.slice(0, 12)) {
+      if (!c || !c.name) continue;
+      const bits = [
+        c.status ? `状态:${c.status}` : '',
+        c.location ? `位置:${c.location}` : '',
+        c.injuries ? `伤病:${c.injuries}` : '',
+        c.knows ? `已知:${c.knows}` : '',
+        c.wants ? `当前目标:${c.wants}` : '',
+      ].filter(Boolean);
+      lines.push(`  · ${c.name}｜${bits.join(' / ')}`);
+    }
+  }
+  if (Array.isArray(snap.openCommitments) && snap.openCommitments.length) {
+    lines.push(`- 未结承诺/倒计时：${snap.openCommitments.join('；')}`);
+  }
+  if (snap.summaryDelta) lines.push(`- 本章局面变化：${snap.summaryDelta}`);
+  return lines.join('\n') || JSON.stringify(snap);
+}
+
+/* ------------------------------ 动态利率/复利预计算（避免硬编码冲突） ------------------------------ */
+const CN_DIGIT = { 零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+function parseCnOrNum(raw) {
+  const s = String(raw || '').trim();
+  if (/^\d+(?:\.\d+)?$/.test(s)) return Number(s);
+  if (s === '十') return 10;
+  if (s.includes('十')) {
+    const [a, b] = s.split('十');
+    const tens = a ? (CN_DIGIT[a] ?? 1) : 1;
+    const ones = b ? (CN_DIGIT[b] ?? 0) : 0;
+    return tens * 10 + ones;
+  }
+  return CN_DIGIT[s] ?? NaN;
+}
+
+export function extractArithmeticHints(text) {
+  const src = String(text || '');
+  const hints = [];
+  // 检测同一份上下文里是否出现了互相冲突的月息写法（例如五分 vs 九分）
+  const rateMatches = [...src.matchAll(/月息\s*([一二三四五六七八九十\d.]+)\s*分/g)].map((m) => ({
+    raw: m[1],
+    val: parseCnOrNum(m[1]),
+  })).filter((x) => Number.isFinite(x.val) && x.val > 0 && x.val < 100);
+  const uniqRates = [...new Set(rateMatches.map((x) => x.val))];
+  if (uniqRates.length > 1) {
+    hints.push(`⚠ 检测到上下文中出现多种月息数值（${uniqRates.map((r) => `${r}分`).join(' vs ')}），请严格以「本章细纲」为准，并在本章内保持完全一致！`);
+  }
+  // 如果同时出现本金（两）+ 月息（分）+ 月数，自动由 JS 计算单利/复利供参考
+  const prinM = src.match(/本金\s*([一二三四五六七八九十\d.]+)\s*两/);
+  const monM = src.match(/([一二三四五六七八九十\d]+)\s*个?月/);
+  if (prinM && uniqRates.length && monM) {
+    const P = parseCnOrNum(prinM[1]);
+    const months = parseCnOrNum(monM[1]);
+    if (Number.isFinite(P) && Number.isFinite(months) && P > 0 && months > 0 && months <= 60) {
+      for (const r of uniqRates) {
+        const rate = r / 100;
+        const simple = P * (1 + rate * months);
+        const compound = P * Math.pow(1 + rate, months);
+        hints.push(`本金 ${P} 两、月息 ${r} 分、${months} 个月：单利本息 = ${simple.toFixed(2)} 两；按月复利本息 = ${compound.toFixed(3)} 两（利息 ${(compound - P).toFixed(3)} 两）。`);
+      }
+    }
+  }
+  return hints;
+}

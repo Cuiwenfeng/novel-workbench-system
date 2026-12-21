@@ -1,9 +1,17 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { Chapter, Timeline, Character, Memory } from '../models.js';
-import { aiStatus, chat } from '../services/ai.js';
+import { aiStatus, chat, aiModels } from '../services/ai.js';
 import { loadProjectData } from '../services/data.js';
-import { buildContextText, parseMods, DEFAULT_MODS, summarizeSources } from '../services/context.js';
+import { buildContextText, buildWriteContext, parseMods, DEFAULT_MODS, summarizeSources } from '../services/context.js';
+import {
+  runDeterministicLint,
+  buildSceneBridge,
+  formatSceneBridge,
+  reviewChapterDraft,
+  repairDraft,
+  extractStateSnapshot,
+} from '../services/qualityGate.js';
 import { asyncH, HttpError, countWords, dateStr } from '../utils.js';
 
 /* ================================================================
@@ -59,15 +67,17 @@ function systemBase(project) {
     (project.volume ? `当前卷：${project.volume}。` : '') +
     (project.era ? `时代背景：${project.era}。` : '') +
     '\n【全库资料铁律（严禁乱造）】\n' +
-    '1. 必须严格串联并遵守下方全库上下文中的全部资料（大纲与资料库、章节目录与前后章衔接、全人物库、世界观设定、史实背景与故事时间线、伏笔台、长期记忆与写作约定）。\n' +
+    '1. 必须严格串联并遵守下方上下文里的全部资料（本章细纲与写作思路、上一章结尾、出场人物卡、相关设定与伏笔、史实与故事时间线、写作约定）。\n' +
     '2. 人物姓名、字号、年龄、身份、阵营、关系、出场状态（在场/离场/死亡）及历史人物生卒区间必须严格以数据库为准：禁止凭空捏造重要新人物，禁止让离场/死亡人物未经安排直接出场，禁止篡改既有设定。\n' +
     '3. 历史年份、事件、官职、地理、物价兵力、金融制度与海商规则必须严格对照世界观、史实时间线与资料库，不混用清代官职/称谓，不出现夸张数据。\n' +
     '4. 剧情必须严密承接上一章与大纲细纲，不要越过下一章预定的主线节点；伏笔台里未到回收章节的伏笔绝不提前揭晓，已回收伏笔不重复触发。\n' +
     '5. 仅对资料未细化的日常微末动作、器物氛围做不冲突的自然补白；绝不编造核心设定、历史年份或关键人物关系。\n' +
-    '【文笔与去 AI 味铁律】\n' +
-    '6. 文风对标柯山梦《晚明》的粗粝写实与硬核细节、贼道三痴的细腻风物与克制留白；有人味、有烟火气，人物情绪和过渡必须自然渐进，切忌突兀。\n' +
-    '7. 严禁无病呻吟的 AI 感叹与高频套话（如“深吸一口气”“眼神一凛”“嘴角勾起一抹冷笑”“空气仿佛凝固”“一股难以言喻的情绪”“不仅……而且……更……”“他知道，一切才刚刚开始”）；心理描写不超过三行，一律转为具体动作、物件、神态与简短留白对话。\n' +
-    '8. 严守明代语言基准：不使用现代商业/互联网词汇（公司/股权/CEO/报表/现金流/KPI 等一律换为字号、股分、财副、账册、头寸、考成…）；收尾要顺水推舟、自然留余味，绝不生硬强行抛钩子。'
+    '【可读性与对白第一铁律（高于一切花哨技巧）】\n' +
+    '6. **先写顺、再写美**：因果链必须清楚（上一件事为什么引起下一件事），绝不跳跃、不瞬移、不自相矛盾；写到时间、地点、钱数、物品在谁手里、“谁知道什么”，必须前后严丝合缝。\n' +
+    '7. **对白必须说人话、能接茬**：上一句在问什么/逼什么/藏什么，下一句必须直接接住、顶回、讨价还价或显露出有意回避——读者一眼就能听懂！**严禁**为了显得“古风/克制/留白”而写成答非所问、玄虚装深沉的哑谜句子（禁止“谈生意先聊半天天气”或“椽子没账”式无头无尾对白）。人物口吻通过身份、算盘和用词自然区分，不靠晦涩腔调。\n' +
+    '8. **严禁 AI 套话与凑字数流水账**：禁止“深吸一口气”“眼神一凛”“嘴角勾起一抹冷笑”“空气仿佛凝固”“难以言喻”“一切才刚刚开始”；心理描写点到为止（一般 ≤3 行），多用动作和对话；不写无冲突的环境/动作过程流水账。不使用现代商业/互联网词（公司/股权/CEO/报表/现金流/KPI 等换成字号、股分、财副、账册、头寸、考成）。\n' +
+    '9. **每场有变化、结尾落得准**：每场戏都要让信息、钱、关系、危险或时间至少变一样；全章收尾落在本章细纲写明的落点（具体动作/一句话/变故）上，不喊口号、不总结升华。\n' +
+    '10. 文风底色：借鉴柯山梦《晚明》的写实扎实与贼道三痴的生活质感，情绪过渡自然渐进。'
   );
 }
 
@@ -86,7 +96,7 @@ aiProjectRouter.post(
     const chDoc = await Chapter.findOne({ _id: chapterId, projectId: p._id }).select('-discussions');
     if (!chDoc) throw new HttpError(404, '章节不存在');
 
-    const withLib = body.withLibrary !== false;
+    const withLib = body.withLibrary === true;
     const extra = String(body.instruction || '').trim();
     const prevDoc = await Chapter.findOne({
       projectId: p._id,
@@ -95,7 +105,7 @@ aiProjectRouter.post(
       .select('title summary content')
       .sort({ order: -1, createdAt: -1 });
     const prevSig = prevDoc ? String(prevDoc.content || '').slice(-300) + '|' + String(prevDoc.summary || '') : '';
-    const planHash = sha1Short(`${chDoc.title}|${chDoc.summary || ''}|${prevSig}|${withLib ? 'lib1' : 'lib0'}`);
+    const planHash = sha1Short(`p2|${chDoc.title}|${chDoc.summary || ''}|${prevSig}|${withLib ? 'full' : 'compact'}`);
 
     if (!body.force && !extra && chDoc.writingPlan && chDoc.writingPlanHash === planHash) {
       return res.json({
@@ -114,7 +124,10 @@ aiProjectRouter.post(
     const mods = { ...DEFAULT_MODS, chapterBody: false, library: withLib };
     const sources = summarizeSources(data, mods);
 
-    const ctx = buildContextText(p.toJSON(), data, { chapterId, mods });
+    // 默认用紧凑「章节写作包」（本细纲 + 上章结尾 + 出场人物 + 相关设定）；仅显式 withLibrary=true 才带全库原文
+    const ctx = withLib
+      ? buildContextText(p.toJSON(), data, { chapterId, mods })
+      : buildWriteContext(p.toJSON(), data, { chapterId, extraText: extra });
     const conventions = data.memory
       .filter((m) => m.type === '写作约定')
       .map((m) => `### ${m.title}\n${m.content}`)
@@ -122,33 +135,37 @@ aiProjectRouter.post(
 
     const existingBody = String(chDoc.content || '').trim();
     const taskBlock =
-      `【任务：制定本章「2500—3000 字」整章写作思路】\n` +
+      `【任务：制定本章「分场写作思路」（导演调度表，不是字数分配表）】\n` +
       `当前章节：${chDoc.title}（第 ${chIdx + 1} / ${chapters.length} 章，当前已写 ${countWords(existingBody)} 字）\n` +
-      `本章简介 / 细纲：\n${chDoc.summary || '（暂无简介，请严格依据总纲里对应的分章细纲与上下章衔接拟定）'}\n` +
-      (prevCh ? `\n上一章（${prevCh.title}）摘要：${prevCh.summary || '（无）'}\n` : '') +
-      (nextCh ? `下一章（${nextCh.title}）摘要（切勿抢写）：${nextCh.summary || '（无）'}\n` : '') +
+      `本章细纲：\n${chDoc.summary || '（暂无细纲，请依据上一章结尾与下一章边界拟定）'}\n` +
       (existingBody
-        ? `\n本章已有草稿节选：\n<<<已有草稿>>>\n${existingBody.slice(0, 1500)}\n<<<结束>>>\n`
+        ? `\n本章已有草稿节选（思路要说明怎么改，不要照抄草稿）：\n<<<已有草稿>>>\n${existingBody.slice(0, 1200)}\n<<<结束>>>\n`
         : '') +
       (extra ? `\n作者特别要求（必须体现进思路）：\n${extra}\n` : '') +
-      `\n请严格结合全库总纲、本章简介、人物库、世界观、史实与故事时间线、伏笔台，输出一份清晰、可直接用来扩写成 2500—3000 字整章正文的【本章写作思路】（总字数控制在 450—700 字，简洁干练、无废话）：\n` +
-      `一、本章定位与资料锚点（2—3 句：承接前文什么，本章涉及哪些已登记人物/地点/物价/伏笔边界，绝不越界写到下一章）\n` +
-      `二、四段场景节拍（按 2500—3000 字合理配比，写清每段怎么展开细节、不流水账）：\n` +
-      `  1. 开场落点（约 450—550 字）：具体感官/动作/环境切入，状态过渡自然不突兀\n` +
-      `  2. 推进与阻力（约 800—950 字）：核心事件展开、人物交锋、生活/算账/考据细节\n` +
-      `  3. 波折与深化（约 800—950 字）：阻力升级、破局切口或意外变化，写出人物分寸与人味\n` +
-      `  4. 自然收束（约 400—550 字）：顺水推舟收尾，留生活余味或自然悬念，不强行抛钩子\n` +
-      `三、本章文笔与避坑提醒（2—3 条具体提醒：如禁止无病呻吟的 AI 感叹、需要避开的现代词/穿帮点、哪位角色说话要带什么口吻）\n` +
-      `直接输出上述三部分纯文本，不要客套话。`;
+      `\n请严格依据「章节写作包」里的本章细纲、上一章结尾原文、出场人物卡与相关设定，输出一份可直接照着写 2500—3000 字正文的【分场写作思路】（600—900 字，纯文本；不要逐字复述细纲原文，不要添加细纲与写作包里没有的关键物件/设定作为转折）：\n` +
+      `一、本章硬事实（逐条列死，3—5 条，每条一句话）：时间/地点、钱数与换算、期限、关键人物状态与“谁知道什么”、本章结束时局面必须变成什么样。数字只准照抄细纲与写作包，细纲没有的不准新造。\n` +
+      `二、分场（3—4 场；每场都要让局面发生变化，禁止按字数切段）：\n` +
+      `  第1场｜地点·时间：……\n` +
+      `    · 当场目标（谁想要什么，具体到动作/一句话）：……\n` +
+      `    · 阻力（谁/什么拦着，为什么不能轻易拿到）：……\n` +
+      `    · 转折（局面怎么变：信息/钱/关系/危险/时间至少变一样）：……\n` +
+      `    · 收尾落点（这场结束时的新问题或代价）：……\n` +
+      `    · 对白要点（谁对谁说；他真正想藏/想套什么；哪一句是潜台词）：……\n` +
+      `  （第2、3、4场同格式）\n` +
+      `三、全章收尾：必须落在本章细纲写明的「钩子」上——写出具体收束画面（谁、在哪、刚发生什么、最后一句或最后一个动作），不许改成温吞的风景或总结。\n` +
+      `四、避坑（最多 3 条）：本章最容易写错数字/写反衔接/写平/让角色打哑谜的地方。\n` +
+      `直接输出上述四部分纯文本，不要客套话，不要 markdown 标题符号。`;
 
-    const system = `${systemBase(p)}\n\n## 写作约定（必须遵守）\n${conventions}\n\n## 全库资料与长期记忆（上下文包，约 ${countWords(ctx)} 字）\n${ctx}`;
+    const ctxLabel = withLib ? '全库资料与长期记忆（全量上下文）' : '章节写作包（仅本章所需）';
+    const system = `${systemBase(p)}\n\n## 写作约定（必须遵守）\n${conventions}\n\n## ${ctxLabel}（约 ${countWords(ctx)} 字）\n${ctx}`;
     const out = await chat({
+      model: aiModels().plan,
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: taskBlock },
       ],
-      temperature: 0.55,
-      maxTokens: 1600,
+      temperature: 0.25,
+      maxTokens: 2800,
       timeoutMs: 120000,
     });
 
@@ -179,13 +196,20 @@ aiProjectRouter.post(
     const chapters = data.chapters;
     const ch = chapters.find((c) => c.id === String(body.chapterId || '')) || null;
 
-    // 1) 上下文包：默认串联全库所有资料（含大纲/资料库、章节、人物、世界观、史实+故事时间线、伏笔、记忆）
+    // 1) 上下文包：fromSummary / continue / polish 默认用紧凑「章节写作包」（本章细纲 + 上章结尾原文 + 出场人物卡 + 相关设定/伏笔/时间线，约数千字）；
+    //    只有显式 withLibrary=true（或 check/free 任务）才附带全库原文——避免把 6.7 万字总纲灌进每次写作调用、把关键约束稀释到 8 万 token 里。
     const rawMods = Array.isArray(body.mods) ? body.mods.join(',') : body.mods;
     const mods = rawMods ? parseMods(rawMods) : { ...DEFAULT_MODS };
     mods.chapterBody = false;
     if (body.withLibrary === false) mods.library = false;
-    else if (body.withLibrary === true) mods.library = true;
-    const ctx = buildContextText(p.toJSON(), data, { chapterId: ch ? ch.id : '', mods });
+    const useFull = body.withLibrary === true || body.fullContext === true || !['fromSummary', 'continue', 'polish'].includes(task);
+    if (body.withLibrary === true) mods.library = true;
+    const ctx = useFull
+      ? buildContextText(p.toJSON(), data, { chapterId: ch ? ch.id : '', mods })
+      : buildWriteContext(p.toJSON(), data, {
+          chapterId: ch ? ch.id : '',
+          extraText: [String(body.instruction || '').trim(), String(body.writingPlan !== undefined ? body.writingPlan : (ch && ch.writingPlan) || '').trim()].filter(Boolean).join('\n'),
+        });
     const sources = summarizeSources(data, mods);
 
     const content = ch ? String(ch.content || '') : '';
@@ -200,62 +224,73 @@ aiProjectRouter.post(
       Chapter.updateOne({ _id: ch.id, projectId: p._id }, { $set: { writingPlan } }).catch(() => {});
     }
 
-    // 2) 写作约定（system 里再强调一遍，DeepSeek 对 system 指令遵循更好）
+    // 2) 写作约定：初稿阶段只保留硬约束，避免与「说人话/直接接茬」冲突的“短、绕、谈天气”式指令干扰因果连贯
+    const isPolish = task === 'polish';
     const conventions = data.memory
       .filter((m) => m.type === '写作约定')
       .map((m) => `### ${m.title}\n${m.content}`)
       .join('\n\n');
+    const conventionNote = !isPolish && conventions
+      ? '（注：初稿优先保证“因果清楚、对话直接接茬说人话、数字与状态一致”；下方约定里涉及“对话短/绕/留白/先谈天气”的风格要求留到润色阶段再精细打磨，切勿为此写出答非所问的哑谜对白。）\n\n'
+      : '';
 
     // 3) 任务块
     let taskBlock = '';
-    let temperature = 0.92;
+    let temperature = 0.82;
     let maxTokens = 2400;
 
     if (task === 'continue') {
       const tail = content.length > 8000 ? content.slice(-8000) : content;
       taskBlock =
-        `【任务：按写作思路续写当前章节】\n章节：${ch ? ch.title : '（未指定）'}\n` +
-        `下面附上本章已写正文${tail ? `（已写 ${countWords(content)} 字，以下为${content.length > 8000 ? '末尾' : '全文'}）` : '（本章尚未着笔——请严格依据总纲、写作思路与本章简介开写）'}：\n` +
+        `【任务：按写作思路续写当前章节（只写下一场，不要收全章）】\n章节：${ch ? ch.title : '（未指定）'}\n` +
+        `下面附上本章已写正文${tail ? `（已写 ${countWords(content)} 字，以下为${content.length > 8000 ? '末尾' : '全文'}）` : '（本章尚未着笔——请严格依据本章细纲与写作思路开写）'}：\n` +
         `<<<正文开始>>>\n${tail || '（空）'}\n<<<正文结束>>>\n` +
-        (ch && ch.summary ? `\n本章简介 / 细纲：\n${ch.summary}\n` : '') +
-        (writingPlan ? `\n本章写作思路（按此节拍推进，已完成部分勿重复）：\n${writingPlan}\n` : '') +
-        `\n请${tail ? '紧接正文' : '从本章开头'}续写约 ${targetWords} 字：严格依据全库已有大纲、人物、世界观、时间线、伏笔与资料库，不凭空乱造人物或设定；` +
-        `过渡自然克制，用具体动作、物件、感官和简短明代口吻对话撑开画面，拒绝无病呻吟的 AI 感叹与生硬强行钩子；每段 2—5 句，段间空行。` +
-        `直接输出小说正文，不要任何解释、标题、序号或 Markdown 标记。` +
+        (ch && ch.summary ? `\n本章细纲：\n${ch.summary}\n` : '') +
+        (writingPlan ? `\n本章写作思路（按此分场推进，已完成的部分勿重复）：\n${writingPlan}\n` : '') +
+        `\n请${tail ? '紧接正文' : '从本章开头'}续写约 ${targetWords} 字（约一场戏）：\n` +
+        `1. 这场要有一个当场目标、一个阻力、一次局面变化（信息/钱/关系/危险/时间至少变一样）；\n` +
+        `2. 对白必须直接接茬、说人话、有意图，不打哑谜；主要人物口吻分得开；\n` +
+        `3. 细节只用来制造压力、反差或人物味道，不写无冲突的动作流水账凑字；\n` +
+        `4. 钱数、期限、时辰、谁知道什么必须和上文一致；\n` +
+        `5. 不要复述细纲原句，不要写标题/序号/Markdown，不要总结全章，不要在非收尾处强行落钩子。\n` +
+        `直接输出小说正文，段落之间空一行。` +
         (instruction ? `\n作者额外要求（最高优先级）：${instruction}` : '');
+      temperature = 0.72;
       maxTokens = Math.min(8192, Math.max(2400, Math.round(targetWords * 2.2)));
     } else if (task === 'fromSummary') {
       const hasDraft = !!content.trim();
+      const minWords = Math.max(2400, targetWords - 200);
+      const maxWords = targetWords + 250;
       const draftBlock = hasDraft
         ? `\n本章当前已有正文草稿（共 ${countWords(content)} 字，请保留其中合理的桥段与细节，在此基础上自然衔接、扩充并完善成完整一章）：\n<<<已有草稿开始>>>\n${content.slice(0, 8000)}\n<<<已有草稿结束>>>\n`
         : '';
-      const minWords = Math.max(2400, targetWords - 200);
-      const maxWords = targetWords + 250;
       taskBlock =
-        `【任务：按总纲、本章简介与写作思路完善整章（硬性目标：${minWords}—${maxWords} 汉字）】\n` +
+        `【任务：按本章细纲与写作思路写完整一章（硬性目标：${minWords}—${maxWords} 汉字）】\n` +
         `章节：${ch ? ch.title : '（未指定）'}\n` +
-        `本章简介 / 细纲：\n${(ch && ch.summary) || '（无摘要，请严格按全库总纲与上下章衔接推进本章）'}\n` +
-        (writingPlan ? `\n本章写作思路（请严格按此四段节拍充分展开每一幕，不要压缩成梗概）：\n${writingPlan}\n` : '') +
+        `本章细纲：\n${(ch && ch.summary) || '（无细纲，请严格按章节写作包里的上一章结尾与下一章边界推进本章）'}\n` +
+        (writingPlan ? `\n本章写作思路（严格按它的分场与收尾落点展开）：\n${writingPlan}\n` : '') +
         draftBlock +
         `\n【整章写作要求】\n` +
-        `1. 篇幅必须扎实（硬性字数线 ${minWords}—${maxWords} 汉字，严禁写到 2000 字就提前收尾）：把四段节拍真正演透（约 第一幕 550—650 字 + 第二幕 800—950 字 + 第三幕 800—950 字 + 第四幕 450—550 字），靠扎实的环境物候、人物小动作、银钱/器物/生活细节与克制而有潜台词的对话撑满篇幅，绝不注水也绝不走马观花记流水账。\n` +
-        `2. 严守全库资料：严格对照大纲、人物库、世界观、史实年表、故事时间线与伏笔台，绝不乱造重要人物或设定，不越界抢写下一章内容。\n` +
-        `3. 文风与过渡：对标柯山梦《晚明》与贼道三痴质感，人物状态切换与适应过程必须自然平顺、不突兀；心理描写克制（不超过三行），拒绝“深吸一口气/眼神一凛/嘴角冷笑/空气凝固”等无病呻吟的 AI 感叹与总结升华。\n` +
-        `4. 自然收束：结尾顺着本场动作、物件或一句留白对话自然落地，有余味即可，切忌强行硬拗悬念钩子。\n` +
-        `5. 格式纯净：直接输出完整小说正文，段间空行，不要任何章节标题、小节编号、解释说明或 Markdown 标记。` +
+        `1. 按写作思路的分场顺序写（3—4 场，每场都是“当场目标 → 阻力 → 转折（局面至少变一样）→ 新问题/代价”）；因果链清楚，不瞬移、不跳跃。\n` +
+        `2. 篇幅以把戏演透为准：不要为凑字写无冲突的环境、动作细节；也不要在 2000 字就草草收尾。\n` +
+        `3. 对白铁律：先说人话、直接接住上一句的问/逼/藏，读者一眼能看懂意图与潜台词；严禁答非所问的哑谜对话；主要人物句法分得开。\n` +
+        `4. 钱数、物价、期限、时辰、人物状态、谁知道什么，必须与细纲、上一章事实快照和上一章结尾完全一致；细纲没有的精确数字不新造，不心算错。\n` +
+        `5. 全章最后落在本章细纲写明的“钩子”上（具体画面/动作/一句短话），自然收住；不喊口号、不总结升华。\n` +
+        `6. 格式纯净：直接输出完整小说正文，段间空行，不要任何章节标题、小节编号、解释说明或 Markdown 标记。` +
         (instruction ? `\n\n【作者特别要求（最高优先级，务必落实）】\n${instruction}` : '');
+      temperature = 0.72;
       maxTokens = Math.min(8192, Math.max(5800, Math.round(targetWords * 2.4)));
     } else if (task === 'polish') {
       const src = selection || content;
       if (!src.trim()) throw new HttpError(400, '没有可润色的正文：请先在写作台写一些内容');
       const clipped = src.length > 12000 ? src.slice(0, 12000) : src;
       taskBlock =
-        `【任务：润色去 AI 味】\n下面是要润色的文字${selection ? '（章节节选）' : '（整章正文）'}：\n` +
+        `【任务：润色去 AI 味（不伤逻辑、不改对白因果）】\n下面是要润色的文字${selection ? '（章节节选）' : '（整章正文）'}：\n` +
         `<<<原文开始>>>\n${clipped}\n<<<原文结束>>>\n\n` +
-        `请按写作约定与柯山梦《晚明》/贼道三痴语感润色：只改语言（去除无病呻吟的 AI 感叹、现代词与翻译腔、压缩多余心理描写、去掉生硬总结句和强行钩子、让对话短促克制、形容词换成具体动作或物件），` +
-        `不改变情节、信息、人物关系与字数量级，不凭空添造设定。直接输出润色后的正文，不要解释、不要标题。` +
+        `请按写作约定与柯山梦《晚明》/贼道三痴语感润色：只改语言（去除无病呻吟的 AI 感叹、现代词与翻译腔、压缩多余心理描写、去掉生硬总结句和重复动作、形容词换成具体动作或物件），` +
+        `严禁改变情节、数字、人物状态与对话的问答因果关系，严禁把本来听得懂的对话改成哑谜！直接输出润色后的正文，不要解释、不要标题。` +
         (instruction ? `\n额外要求：${instruction}` : '');
-      temperature = 0.78;
+      temperature = 0.62;
       maxTokens = Math.min(8192, Math.round(countWords(clipped) * 2.2) + 400);
     } else if (task === 'check') {
       const bodyText = content.length > 10000 ? content.slice(0, 10000) : content;
@@ -279,7 +314,147 @@ aiProjectRouter.post(
       maxTokens = 2800;
     }
 
-    const system = `${systemBase(p)}\n\n## 写作约定（必须遵守）\n${conventions}\n\n## 全库资料与长期记忆（上下文包，约 ${countWords(ctx)} 字）\n${ctx}`;
+    const ctxLabel = useFull ? '全库资料与长期记忆（全量上下文）' : '章节写作包（仅本章所需）';
+    const system = `${systemBase(p)}\n\n## 写作约定（必须遵守）\n${conventionNote}${conventions}\n\n## ${ctxLabel}（约 ${countWords(ctx)} 字）\n${ctx}`;
+    const autoReview = body.autoReview !== false && ['fromSummary', 'continue', 'polish'].includes(task);
+    const writeCtxForReview = useFull ? buildWriteContext(p.toJSON(), data, { chapterId: ch ? ch.id : '', extraText: instruction }) : ctx;
+
+    // 通用收尾：代码硬校验 + 可选低温度审稿门禁 + 存在硬伤自动外科修稿
+    async function finalizeWithGate(rawText, usageAcc) {
+      let text = String(rawText || '').trim();
+      const lintBefore = runDeterministicLint(text);
+      if (!autoReview || !text) {
+        return { content: text, lint: lintBefore, review: null, repaired: false };
+      }
+      let review = null;
+      let repaired = false;
+      try {
+        review = await reviewChapterDraft({ project: p.toJSON(), ch, writeContext: writeCtxForReview, plan: writingPlan, draft: text, lintReport: lintBefore });
+        if (review.usage) {
+          for (const k of ['prompt_tokens', 'completion_tokens', 'total_tokens']) usageAcc[k] += Number(review.usage[k] || 0);
+        }
+        if (!review.passed) {
+          const rep = await repairDraft({ project: p.toJSON(), draft: text, review, writeContext: writeCtxForReview });
+          if (rep.usage) {
+            for (const k of ['prompt_tokens', 'completion_tokens', 'total_tokens']) usageAcc[k] += Number(rep.usage[k] || 0);
+          }
+          if (rep.repaired) {
+            text = rep.content;
+            repaired = true;
+            review.repaired = true;
+            review.lintAfter = rep.lintAfter;
+          } else if (rep.skippedReason) {
+            review.repairNote = rep.skippedReason;
+          }
+        }
+      } catch (e) {
+        review = { score: null, passed: null, error: e.message || '审稿门禁暂不可用', issues: [], lint: lintBefore };
+      }
+      return { content: text, lint: repaired && review.lintAfter ? review.lintAfter : lintBefore, review, repaired };
+    }
+
+    // ---- 从零写整章（fromSummary 且本章无草稿）：分场顺序生成 + 场间状态交接卡 ----
+    const oneScene = body.sceneTotal !== undefined && body.sceneIndex !== undefined
+      ? { total: Math.max(1, Math.min(6, Number(body.sceneTotal) || 4)), index: Math.max(0, Math.min(5, Number(body.sceneIndex) || 0)) }
+      : null;
+    if (task === 'fromSummary' && (!content.trim() || oneScene) && !body.singlePass) {
+      const weights4 = targetWords >= 2200 ? [0.22, 0.3, 0.3, 0.18] : [0.34, 0.36, 0.3];
+      const sceneCount = oneScene ? oneScene.total : weights4.length;
+      const weights = sceneCount === weights4.length ? weights4 : Array.from({ length: sceneCount }, () => 1 / sceneCount);
+      const loopStart = oneScene ? oneScene.index : 0;
+      const loopEnd = oneScene ? oneScene.index + 1 : sceneCount;
+      const hadPrior = !!(oneScene && content.trim());
+      const parts = hadPrior ? [content.trim()] : [];
+      const usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+      let model = '';
+      let lastBridge = null;
+      const bridges = [];
+      for (let i = loopStart; i < loopEnd; i++) {
+        const goal = Math.round(targetWords * weights[i]);
+        const lo = Math.max(300, goal - 80);
+        const hi = goal + 100;
+        const soFar = parts.join('\n\n');
+        const isLast = i === sceneCount - 1;
+        // 如果上一场刚写完且尚未生成交接卡（例如断点续写单场），先抽一张场间交接卡
+        if (soFar && !lastBridge) {
+          const bRes = await buildSceneBridge(parts[parts.length - 1], Math.max(0, i - 1), sceneCount);
+          if (bRes && bRes.bridge) {
+            lastBridge = bRes.bridge;
+            if (bRes.usage) {
+              for (const k of ['prompt_tokens', 'completion_tokens', 'total_tokens']) usage[k] += Number(bRes.usage[k] || 0);
+            }
+          }
+        }
+        const bridgeBlock = lastBridge ? `\n${formatSceneBridge(lastBridge)}\n` : '';
+        const sceneTask =
+          `【任务：写完整章 · 分场输出 · 第 ${i + 1} / ${sceneCount} 场】\n` +
+          `章节：${ch ? ch.title : '（未指定）'}\n` +
+          `本章细纲：\n${(ch && ch.summary) || '（无细纲）'}\n` +
+          (writingPlan ? `\n本章写作思路（第 ${i + 1} 场按其中第 ${i + 1} 段展开；场次不足时按 起—承—转—合 对应）：\n${writingPlan}\n` : '') +
+          bridgeBlock +
+          (soFar
+            ? `\n本章已写正文（第 1—${i} 场，已写 ${countWords(soFar)} 字；必须紧接它往下写，不许重复、改写或概括它写过的事）：\n<<<已写正文开始>>>\n${soFar}\n<<<已写正文结束>>>\n`
+            : `\n（本章尚未落笔，从第 1 场开头写起。）\n`) +
+          `\n【本次只写第 ${i + 1} 场的正文】硬性要求：\n` +
+          `1. 字数严格控制在 ${lo}—${hi} 字（不得超出 ${hi + 60} 字，宁可短）；只写这一场，禁止写标题、场次编号、“第X场”字样，禁止重复段落或回头重述已写内容，不要任何解释。\n` +
+          `2. 因果连贯：这一场必须承接上一场交接卡的位置、时间、门/物状态，有“当场目标 → 阻力 → 局面变化 → 新问题/代价”。\n` +
+          `3. 对白铁律：先说人话、直接接住上一句问/压的内容，读者一眼能看懂意图；禁止打哑谜和答非所问；主要人物句法分得开。\n` +
+          `4. 细节只用来制造压力、反差或人物味道；不要重复交接卡里已禁止的动作；不要用环境流水账凑字数。\n` +
+          `5. 钱数、物价、期限、时辰、人物状态、谁知道什么，必须与细纲、交接卡和已写正文完全一致；细纲没写的精确数字不要新造，更不要心算错。\n` +
+          (isLast
+            ? `6. 这是全章最后一场：落在本章细纲写明的“钩子”上（具体画面/动作/一句短话），自然收住；不喊口号、不总结升华。\n`
+            : `6. 这是中途场次：收在一个自然的小转折或新问题上即可，禁止提前写掉后面场次的情节，也不要提前落全章最后的钩子。\n`) +
+          `7. 直接输出小说正文，段落之间空一行；不写“本章完”。` +
+          (instruction ? `\n\n作者特别要求（最高优先级）：\n${instruction}` : '');
+        const out = await chat({
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: sceneTask },
+          ],
+          temperature: 0.72,
+          maxTokens: Math.min(2600, Math.max(850, Math.round(goal * 1.45) + 120)),
+          timeoutMs: 240000,
+        });
+        const text = String(out.content || '').trim();
+        if (!text) throw new HttpError(502, `AI 第 ${i + 1} 场没有返回内容，请重试`);
+        parts.push(text);
+        if (out.usage) {
+          for (const k of ['prompt_tokens', 'completion_tokens', 'total_tokens']) usage[k] += Number(out.usage[k] || 0);
+        }
+        model = out.model || model;
+        // 为下一场生成结构化场间交接卡（最后一场无需）
+        if (i < loopEnd - 1) {
+          const bRes = await buildSceneBridge(text, i, sceneCount);
+          if (bRes && bRes.bridge) {
+            lastBridge = bRes.bridge;
+            bridges.push(bRes.bridge);
+            if (bRes.usage) {
+              for (const k of ['prompt_tokens', 'completion_tokens', 'total_tokens']) usage[k] += Number(bRes.usage[k] || 0);
+            }
+          }
+        }
+      }
+      const joined = (oneScene && hadPrior ? parts.slice(1) : parts).join('\n\n');
+      const gated = oneScene ? { content: joined, lint: runDeterministicLint(joined), review: null, repaired: false } : await finalizeWithGate(joined, usage);
+      return res.json({
+        content: gated.content,
+        usage,
+        model,
+        task,
+        chapterId: ch ? ch.id : '',
+        contextWords: countWords(ctx),
+        sources,
+        scenes: sceneCount,
+        sceneIndex: oneScene ? oneScene.index : undefined,
+        partial: !!oneScene,
+        bridges,
+        lint: gated.lint,
+        review: gated.review,
+        repaired: gated.repaired,
+        contextMode: useFull ? 'full' : 'compact',
+      });
+    }
+
     const out = await chat({
       messages: [
         { role: 'system', content: system },
@@ -289,18 +464,144 @@ aiProjectRouter.post(
       maxTokens: Math.min(8192, Math.max(256, maxTokens)),
       timeoutMs: 240000,
     });
+    const usage = {
+      prompt_tokens: Number((out.usage && out.usage.prompt_tokens) || 0),
+      completion_tokens: Number((out.usage && out.usage.completion_tokens) || 0),
+      total_tokens: Number((out.usage && out.usage.total_tokens) || 0),
+    };
+    const gated = await finalizeWithGate(out.content, usage);
 
     res.json({
-      content: out.content,
-      usage: out.usage,
+      content: gated.content,
+      usage,
       model: out.model,
       task,
       chapterId: ch ? ch.id : '',
       contextWords: countWords(ctx),
       sources,
+      lint: gated.lint,
+      review: gated.review,
+      repaired: gated.repaired,
+      contextMode: useFull ? 'full' : 'compact',
     });
   })
 );
+
+/* ================================================================
+ * 独立审稿门禁 + 自动修稿（针对当前章节正文或传入草稿）
+ *   POST /api/projects/:pid/ai/review
+ *   body: { chapterId, content?, autoRepair? }
+ * ================================================================ */
+aiProjectRouter.post(
+  '/ai/review',
+  asyncH(async (req, res) => {
+    const p = req.project;
+    const body = req.body || {};
+    const chapterId = String(body.chapterId || '');
+    if (!chapterId) throw new HttpError(400, '缺少 chapterId');
+    const data = await loadProjectData(p._id);
+    const ch = data.chapters.find((c) => c.id === chapterId);
+    if (!ch) throw new HttpError(404, '章节不存在');
+    const draft = String(body.content !== undefined ? body.content : ch.content || '').trim();
+    if (!draft) throw new HttpError(400, '本章还没有可审校的正文');
+
+    const writeCtx = buildWriteContext(p.toJSON(), data, { chapterId });
+    const lint = runDeterministicLint(draft);
+    const review = await reviewChapterDraft({
+      project: p.toJSON(),
+      ch,
+      writeContext: writeCtx,
+      plan: ch.writingPlan || '',
+      draft,
+      lintReport: lint,
+    });
+
+    const usage = {
+      prompt_tokens: Number((review.usage && review.usage.prompt_tokens) || 0),
+      completion_tokens: Number((review.usage && review.usage.completion_tokens) || 0),
+      total_tokens: Number((review.usage && review.usage.total_tokens) || 0),
+    };
+    let repairedContent = '';
+    let repaired = false;
+    if (body.autoRepair && !review.passed) {
+      const rep = await repairDraft({ project: p.toJSON(), draft, review, writeContext: writeCtx });
+      if (rep.usage) {
+        for (const k of ['prompt_tokens', 'completion_tokens', 'total_tokens']) usage[k] += Number(rep.usage[k] || 0);
+      }
+      if (rep.repaired) {
+        repairedContent = rep.content;
+        repaired = true;
+        review.repaired = true;
+        review.lintAfter = rep.lintAfter;
+      } else if (rep.skippedReason) {
+        review.repairNote = rep.skippedReason;
+      }
+    }
+
+    res.json({
+      ok: true,
+      chapterId,
+      review,
+      lint: repaired && review.lintAfter ? review.lintAfter : lint,
+      repaired,
+      repairedContent,
+      usage,
+      model: review.model,
+    });
+  })
+);
+
+/* ================================================================
+ * 结构化事实快照提取与落库（JSON Fact Sheet）
+ *   POST /api/projects/:pid/ai/snapshot  body: { chapterId, force? }
+ * ================================================================ */
+aiProjectRouter.post(
+  '/ai/snapshot',
+  asyncH(async (req, res) => {
+    const p = req.project;
+    const body = req.body || {};
+    const chapterId = String(body.chapterId || '');
+    if (!chapterId) throw new HttpError(400, '缺少 chapterId');
+    const chDoc = await Chapter.findOne({ _id: chapterId, projectId: p._id }).select('-discussions');
+    if (!chDoc) throw new HttpError(404, '章节不存在');
+    const text = String(chDoc.content || '').trim();
+    if (!text) throw new HttpError(400, '本章还没有正文，无法提取事实快照');
+
+    const hash = sha1Short('snap|' + text);
+    if (!body.force && chDoc.stateSnapshot && chDoc.stateSnapshotHash === hash) {
+      return res.json({ ok: true, cached: true, chapterId, stateSnapshot: chDoc.stateSnapshot });
+    }
+
+    const prevDoc = await Chapter.findOne({
+      projectId: p._id,
+      $or: [{ order: { $lt: chDoc.order } }, { order: chDoc.order, createdAt: { $lt: chDoc.createdAt } }],
+    })
+      .select('stateSnapshot')
+      .sort({ order: -1, createdAt: -1 });
+
+    const out = await extractStateSnapshot({
+      project: p.toJSON(),
+      ch: chDoc.toJSON(),
+      prevSnapshot: prevDoc ? prevDoc.stateSnapshot : null,
+      text,
+    });
+    if (!out.snapshot) throw new HttpError(502, 'AI 未能提取出有效的 JSON 快照，请重试');
+    chDoc.stateSnapshot = out.snapshot;
+    chDoc.stateSnapshotHash = hash;
+    chDoc.markModified('stateSnapshot');
+    await chDoc.save();
+
+    res.json({
+      ok: true,
+      cached: false,
+      chapterId,
+      stateSnapshot: out.snapshot,
+      usage: out.usage,
+      model: out.model,
+    });
+  })
+);
+
 
 /* ================================================================
  * 写作讨论与实时改稿（按章节持久化多轮对话 + 全库串联 + 一键应用修改）
@@ -1000,6 +1301,30 @@ aiProjectRouter.post(
       memDoc = { id: mem.id, title: mem.title };
     }
 
+    // 6) 结构化事实快照（JSON Fact Sheet，供下一章硬约束承接）
+    let stateSnapshot = null;
+    if (hasContent) {
+      try {
+        const chIdx = data.chapters.findIndex((c) => c.id === ch.id);
+        const prevSnap = chIdx > 0 ? data.chapters[chIdx - 1].stateSnapshot : null;
+        const snapRes = await extractStateSnapshot({
+          project: p.toJSON(),
+          ch,
+          prevSnapshot: prevSnap,
+          text: srcText,
+        });
+        if (snapRes && snapRes.snapshot) {
+          stateSnapshot = snapRes.snapshot;
+          await Chapter.updateOne(
+            { _id: ch.id, projectId: p._id },
+            { $set: { stateSnapshot, stateSnapshotHash: sha1Short('snap|' + srcText) } }
+          );
+        }
+      } catch (e) {
+        /* 快照提取失败不阻塞主同步 */
+      }
+    }
+
     res.json({
       ok: true,
       skipped: false,
@@ -1012,6 +1337,7 @@ aiProjectRouter.post(
       summary: newSummary,
       outlineImpact,
       memory: memDoc,
+      stateSnapshot,
       usage: out.usage,
       model: out.model,
     });

@@ -4,7 +4,7 @@
 
 ## 0. 先确认手里有什么
 
-- 文件：`novel-workbench-system-portable.zip`（约 245KB，用户会放在桌面 / 下载 / 网盘下载目录；不确定位置先找一下：macOS `mdfind -name novel-workbench-system-portable.zip`，Windows 在 `%USERPROFILE%\Downloads`、`Desktop` 里找）。
+- 文件：`novel-workbench-system-portable.zip`（约 2MB，已含最新构建的 `client/dist` 与 v6 总纲大纲页图片资源 `client/dist/outline-assets/`；用户会放在桌面 / 下载 / 网盘下载目录，不确定位置先找一下：macOS `mdfind -name novel-workbench-system-portable.zip`，Windows 在 `%USERPROFILE%\Downloads`、`Desktop` 里找）。
 - 技术栈：Vue 3 + Vite 前端（已构建好 `client/dist`，**不用再 build**）、Node.js/Express 后端、MongoDB Atlas 云库。
 - **不需要安装 MongoDB**（数据在云端）。不需要任何全局依赖，只要 **Node.js ≥ 18**（推荐 20/22）。
 

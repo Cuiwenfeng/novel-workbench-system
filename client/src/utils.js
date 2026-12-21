@@ -68,3 +68,55 @@ export async function copyText(text) {
   ta.remove();
   return ok;
 }
+
+/* 段落级 LCS Diff（零依赖，供版本回滚与 AI 修改对比使用） */
+export function diffParagraphs(oldText, newText) {
+  const split = (s) =>
+    String(s || '')
+      .replace(/\r\n/g, '\n')
+      .split(/\n+/)
+      .map((x) => x.trim())
+      .filter(Boolean);
+  const a = split(oldText);
+  const b = split(newText);
+  const n = a.length;
+  const m = b.length;
+  // 极端超大文本降级为逐行对比避免内存爆炸
+  if (n * m > 360000) {
+    const out = [];
+    const max = Math.max(n, m);
+    for (let i = 0; i < max; i++) {
+      if (a[i] === b[i]) out.push({ type: 'eq', text: a[i] });
+      else {
+        if (a[i] !== undefined) out.push({ type: 'del', text: a[i] });
+        if (b[i] !== undefined) out.push({ type: 'add', text: b[i] });
+      }
+    }
+    return out;
+  }
+  const dp = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const ops = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) {
+      ops.push({ type: 'eq', text: a[i] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      ops.push({ type: 'del', text: a[i] });
+      i++;
+    } else {
+      ops.push({ type: 'add', text: b[j] });
+      j++;
+    }
+  }
+  while (i < n) ops.push({ type: 'del', text: a[i++] });
+  while (j < m) ops.push({ type: 'add', text: b[j++] });
+  return ops;
+}

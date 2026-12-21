@@ -69,4 +69,29 @@ router.get(
   })
 );
 
+/* 导出纯文本 TXT（适合直接上传起点 / 番茄后台或导入阅读器） */
+router.get(
+  '/export/txt',
+  asyncH(async (req, res) => {
+    const p = req.project;
+    const data = await loadProjectData(p._id);
+    const lines = [`《${p.title}》`];
+    if (p.volume) lines.push(p.volume);
+    if (p.era) lines.push(`时代：${p.era}`);
+    lines.push('');
+    for (const c of data.chapters || []) {
+      const body = String(c.content || '').trim();
+      if (!body) continue;
+      lines.push('', `=== ${c.title} ===`, '');
+      body.split(/\n+/).forEach((para) => {
+        const cleanPara = para.trim();
+        if (!cleanPara) return;
+        lines.push(`　　${cleanPara}`, '');
+      });
+    }
+    attachment(res, `${p.title}-${p.volume || '全书'}.txt`);
+    res.type('text/plain; charset=utf-8').send(lines.join('\r\n'));
+  })
+);
+
 export default router;

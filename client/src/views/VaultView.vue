@@ -156,6 +156,7 @@ onMounted(loadAiStatus);
           <button class="btn" :disabled="importing" @click="pickFile">{{ importing ? '导入中…' : '⇧ 导入 JSON' }}</button>
           <input ref="fileInput" type="file" accept=".json,application/json" hidden @change="onFile" />
           <a class="btn" :href="exportUrl('markdown')">⇩ 导出全书 Markdown</a>
+          <a class="btn" :href="exportUrl('txt')">⇩ 导出纯文本 TXT（投稿版）</a>
           <a class="btn" :href="exportUrl('memory')">⇩ 导出记忆同步文件</a>
         </div>
         <div class="vault-actions" style="margin-bottom: 0">

@@ -1,7 +1,8 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAppStore } from '../store.js';
+import { api } from '../api.js';
 import { countWords, fmtNum, truncate } from '../utils.js';
 
 const store = useAppStore();
@@ -37,6 +38,34 @@ function openChapter(id) {
   store.ctx.chapterId = id;
   router.push('/writing');
 }
+
+/* ---------------- 全书健康体检（零 Token 实时扫描） ---------------- */
+const audit = ref(null);
+const auditBusy = ref(false);
+
+async function loadAudit() {
+  if (!store.currentId || auditBusy.value) return;
+  auditBusy.value = true;
+  try {
+    audit.value = await api.get(`/projects/${store.currentId}/audit`);
+  } catch (e) {
+    audit.value = null;
+  } finally {
+    auditBusy.value = false;
+  }
+}
+
+watch(() => store.currentId, loadAudit, { immediate: true });
+
+const scoreClass = computed(() => {
+  const s = audit.value && audit.value.summary ? audit.value.summary.healthScore : 0;
+  if (s >= 85) return 'good';
+  if (s >= 68) return 'warn';
+  return 'bad';
+});
+const issueChapters = computed(() => (audit.value ? audit.value.chapters.filter((c) => c.lintHigh > 0 || c.lintMed > 0 || (c.wordCount > 0 && !c.hasSnapshot)) : []));
+const alertForeshadows = computed(() => (audit.value ? audit.value.foreshadowAlerts.filter((f) => f.level === 'overdue' || f.level === 'due' || f.level === 'no_payoff') : []));
+const miaChars = computed(() => (audit.value ? audit.value.characterAlerts.filter((c) => c.mia) : []));
 </script>
 
 <template>
@@ -150,6 +179,70 @@ function openChapter(id) {
           <div v-else class="hint" style="padding: 6px 2px">记忆库还是空的。</div>
         </div>
       </div>
+    </div>
+
+    <!-- 全书健康体检仪表盘（零 Token 实时扫描） -->
+    <div class="panel audit-panel">
+      <div class="audit-head">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+          <h2 class="sec-title" style="margin: 0">🩺 全书健康体检</h2>
+          <span v-if="audit && audit.summary" class="audit-score" :class="scoreClass">
+            {{ audit.summary.healthScore }} 分
+          </span>
+          <span class="hint">实时扫描全书字数达标、AI 套话/现代词、跨章算术冲突、伏笔超时与人物失踪（0 token）</span>
+        </div>
+        <button class="btn btn-sm" :disabled="auditBusy" @click="loadAudit">{{ auditBusy ? '扫描中…' : '↻ 重新体检' }}</button>
+      </div>
+
+      <template v-if="audit && audit.summary">
+        <div v-if="audit.arithmeticWarnings && audit.arithmeticWarnings.some((w) => w.includes('多种月息数值'))" class="audit-warn-banner">
+          <div v-for="(w, wi) in audit.arithmeticWarnings" :key="wi">{{ w }}</div>
+        </div>
+
+        <div class="audit-kpis">
+          <div class="audit-kpi"><b>{{ audit.summary.writtenChapters }} / {{ audit.summary.totalChapters }}</b><small>已动笔章节（均 {{ fmtNum(audit.summary.avgWords) }} 字）</small></div>
+          <div class="audit-kpi"><b>{{ audit.summary.snapshotPct }}%</b><small>事实快照覆盖率（{{ audit.summary.snapshotCount }} 章）</small></div>
+          <div class="audit-kpi"><b>{{ audit.summary.totalLintHigh }} / {{ audit.summary.totalLintMed }}</b><small>硬伤 / 中度套话命中</small></div>
+          <div class="audit-kpi"><b>{{ audit.summary.overdueForeshadowCount }} / {{ audit.summary.dueForeshadowCount }}</b><small>超时 / 临期回收伏笔</small></div>
+          <div class="audit-kpi"><b>{{ audit.summary.miaCharacterCount }}</b><small>在场但久未出场人物</small></div>
+        </div>
+
+        <div class="audit-alerts">
+          <div class="audit-box">
+            <h3>需要关注的已写章节</h3>
+            <template v-if="issueChapters.length">
+              <div v-for="c in issueChapters.slice(0, 6)" :key="c.id" class="audit-row" @click="openChapter(c.id)">
+                <b style="flex-shrink: 0">{{ c.title }}</b>
+                <span v-if="c.lintHigh" class="badge badge-pink">硬伤 {{ c.lintHigh }}</span>
+                <span v-if="c.lintMed" class="badge badge-gold">提示 {{ c.lintMed }}</span>
+                <span v-if="!c.hasSnapshot" class="badge badge-dim">缺快照</span>
+                <span class="hint" style="margin-left: auto">{{ fmtNum(c.wordCount) }} 字</span>
+              </div>
+            </template>
+            <div v-else class="hint">全部已写章节体检通过，状态健康。</div>
+          </div>
+
+          <div class="audit-box">
+            <h3>伏笔回收雷达 & 人物失踪提醒</h3>
+            <template v-if="alertForeshadows.length || miaChars.length">
+              <div v-for="f in alertForeshadows.slice(0, 4)" :key="'f_' + f.id" class="audit-row" @click="router.push('/foreshadow')">
+                <span class="badge" :class="f.level === 'overdue' ? 'badge-pink' : f.level === 'due' ? 'badge-gold' : 'badge-dim'">
+                  {{ f.level === 'overdue' ? '超时' : f.level === 'due' ? '临期' : '待定' }}
+                </span>
+                <b>{{ f.title }}</b>
+                <span class="hint" style="margin-left: auto">{{ f.hint }}</span>
+              </div>
+              <div v-for="chItem in miaChars.slice(0, 3)" :key="'c_' + chItem.id" class="audit-row" @click="router.push('/characters')">
+                <span class="badge badge-violet">失踪</span>
+                <b>{{ chItem.name }}</b>
+                <span class="hint" style="margin-left: auto">已隔 {{ chItem.gapSinceLast }} 章未出场</span>
+              </div>
+            </template>
+            <div v-else class="hint">暂无超时伏笔或久未出场的在场人物。</div>
+          </div>
+        </div>
+      </template>
+      <div v-else-if="!auditBusy" class="hint">点击「↻ 重新体检」生成全书扫描报告。</div>
     </div>
   </section>
 </template>

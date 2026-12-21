@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { Chapter, Character, Setting, Timeline, Foreshadow, LibraryItem, Memory } from '../models.js';
+import { Chapter, ChapterRevision, Character, Setting, Timeline, Foreshadow, LibraryItem, Memory } from '../models.js';
 import { asyncH, HttpError, countWords, dateStr, toNum } from '../utils.js';
 
 // 挂在 /api/projects/:pid 下，继承父级路由参数
@@ -143,6 +143,10 @@ router.patch(
     if (body.status !== undefined && CHAPTER_STATUS.includes(body.status)) doc.status = body.status;
     if (body.summary !== undefined) doc.summary = String(body.summary);
     if (body.writingPlan !== undefined) doc.writingPlan = String(body.writingPlan);
+    if (body.stateSnapshot !== undefined) {
+      doc.stateSnapshot = body.stateSnapshot && typeof body.stateSnapshot === 'object' ? body.stateSnapshot : null;
+      doc.markModified('stateSnapshot');
+    }
     if (body.order !== undefined) doc.order = toNum(body.order, doc.order);
     await doc.save();
 
@@ -159,11 +163,117 @@ router.delete(
     const idStr = String(doc._id);
     // 清理时间线与伏笔里对本章的引用
     await Promise.all([
+      ChapterRevision.deleteMany({ projectId: pid, chapterId: idStr }),
       Timeline.updateMany({ projectId: pid, chapterId: idStr }, { $set: { chapterId: '' } }),
       Foreshadow.updateMany({ projectId: pid, plantedChapter: idStr }, { $set: { plantedChapter: '' } }),
       Foreshadow.updateMany({ projectId: pid, payoffChapter: idStr }, { $set: { payoffChapter: '' } }),
     ]);
     res.json({ ok: true, id: idStr });
+  })
+);
+
+/* ------------------------------ 章节版本历史 / 快照与回滚 ------------------------------ */
+const MAX_REVISIONS_PER_CHAPTER = 25;
+
+router.get(
+  '/chapters/:id/revisions',
+  asyncH(async (req, res) => {
+    const docs = await ChapterRevision.find({ projectId: req.project._id, chapterId: req.params.id })
+      .select('label title wordCount createdAt updatedAt')
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(MAX_REVISIONS_PER_CHAPTER);
+    res.json(docs.map((d) => d.toJSON()));
+  })
+);
+
+router.get(
+  '/chapters/:id/revisions/:revId',
+  asyncH(async (req, res) => {
+    const doc = await ChapterRevision.findOne({ _id: req.params.revId, projectId: req.project._id, chapterId: req.params.id });
+    if (!doc) throw new HttpError(404, '版本快照不存在');
+    res.json(doc.toJSON());
+  })
+);
+
+router.post(
+  '/chapters/:id/revisions',
+  asyncH(async (req, res) => {
+    const pid = req.project._id;
+    const ch = await Chapter.findOne({ _id: req.params.id, projectId: pid }).select('title content summary wordCount');
+    if (!ch) throw new HttpError(404, '章节不存在');
+    const body = req.body || {};
+    const label = String(body.label || '手动快照').trim().slice(0, 60) || '手动快照';
+    const content = body.content !== undefined ? String(body.content) : String(ch.content || '');
+    const summary = body.summary !== undefined ? String(body.summary) : String(ch.summary || '');
+
+    // 若最新一条内容与当前完全一致且标签相同，则跳过重复快照
+    const latest = await ChapterRevision.findOne({ projectId: pid, chapterId: req.params.id })
+      .sort({ createdAt: -1, _id: -1 })
+      .select('content summary label');
+    if (latest && latest.content === content && latest.summary === summary && !body.force) {
+      return res.json({ ok: true, skipped: true, item: latest.toJSON() });
+    }
+
+    const doc = await ChapterRevision.create({
+      projectId: pid,
+      chapterId: String(ch._id),
+      label,
+      title: ch.title,
+      content,
+      summary,
+      wordCount: countWords(content),
+    });
+
+    // 只保留最近 N 条
+    const extras = await ChapterRevision.find({ projectId: pid, chapterId: String(ch._id) })
+      .select('_id')
+      .sort({ createdAt: -1, _id: -1 })
+      .skip(MAX_REVISIONS_PER_CHAPTER);
+    if (extras.length) {
+      await ChapterRevision.deleteMany({ _id: { $in: extras.map((x) => x._id) } });
+    }
+
+    res.status(201).json({ ok: true, skipped: false, item: doc.toJSON() });
+  })
+);
+
+router.delete(
+  '/chapters/:id/revisions/:revId',
+  asyncH(async (req, res) => {
+    const doc = await ChapterRevision.findOneAndDelete({ _id: req.params.revId, projectId: req.project._id, chapterId: req.params.id });
+    if (!doc) throw new HttpError(404, '版本快照不存在');
+    res.json({ ok: true, id: String(doc._id) });
+  })
+);
+
+router.post(
+  '/chapters/:id/revisions/:revId/restore',
+  asyncH(async (req, res) => {
+    const pid = req.project._id;
+    const ch = await Chapter.findOne({ _id: req.params.id, projectId: pid }).select('-discussions');
+    if (!ch) throw new HttpError(404, '章节不存在');
+    const rev = await ChapterRevision.findOne({ _id: req.params.revId, projectId: pid, chapterId: req.params.id });
+    if (!rev) throw new HttpError(404, '版本快照不存在');
+
+    // 回滚前先自动备份当前内容，确保随时可再后悔
+    if (String(ch.content || '') !== String(rev.content || '') || String(ch.summary || '') !== String(rev.summary || '')) {
+      await ChapterRevision.create({
+        projectId: pid,
+        chapterId: String(ch._id),
+        label: '回滚前自动备份',
+        title: ch.title,
+        content: String(ch.content || ''),
+        summary: String(ch.summary || ''),
+        wordCount: countWords(ch.content),
+      });
+    }
+
+    ch.content = String(rev.content || '');
+    ch.summary = String(rev.summary || '');
+    ch.wordCount = countWords(ch.content);
+    await ch.save();
+
+    res.json({ ok: true, item: ch.toJSON() });
   })
 );
 

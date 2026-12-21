@@ -3,7 +3,7 @@ import { computed, reactive, ref, watch, onMounted, onBeforeUnmount, nextTick } 
 import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import { useAppStore } from '../store.js';
 import { api } from '../api.js';
-import { countWords, dateStr, timeStr, fmtNum, fmtTime, copyText, truncate } from '../utils.js';
+import { countWords, dateStr, timeStr, fmtNum, fmtTime, copyText, truncate, diffParagraphs } from '../utils.js';
 import { MdEditor } from 'md-editor-v3';
 import 'md-editor-v3/lib/style.css';
 
@@ -43,7 +43,193 @@ function pushUndo(c, label) {
   if (!undoMap[c.id]) undoMap[c.id] = [];
   undoMap[c.id].push({ content: c.content || '', summary: c.summary || '', label });
   if (undoMap[c.id].length > 15) undoMap[c.id].shift();
+  // 同时异步写入 MongoDB 版本快照，刷新浏览器后仍可回滚与 Diff 对比
+  if (store.currentId && (String(c.content || '').trim() || String(c.summary || '').trim())) {
+    api
+      .post(`/projects/${store.currentId}/chapters/${c.id}/revisions`, {
+        label: label + '前',
+        content: c.content || '',
+        summary: c.summary || '',
+      })
+      .catch(() => {});
+  }
 }
+
+/* ---------- 持久化版本历史与 Diff 回滚 ---------- */
+const rev = reactive({
+  open: false,
+  loading: false,
+  saving: false,
+  restoring: false,
+  list: [],
+  selectedId: null,
+  selected: null,
+  detailLoading: false,
+  onlyDiff: true,
+});
+
+const revDiffOps = computed(() => {
+  if (!rev.selected || !ch.value) return [];
+  return diffParagraphs(rev.selected.content || '', ch.value.content || '');
+});
+const revDiffStats = computed(() => {
+  let add = 0;
+  let del = 0;
+  for (const op of revDiffOps.value) {
+    if (op.type === 'add') add++;
+    if (op.type === 'del') del++;
+  }
+  return { add, del };
+});
+
+async function openRevisions() {
+  if (!ch.value || !store.currentId) return;
+  rev.open = true;
+  await loadRevisionList();
+}
+
+async function loadRevisionList() {
+  const c = ch.value;
+  if (!c || !store.currentId) return;
+  rev.loading = true;
+  try {
+    rev.list = await api.get(`/projects/${store.currentId}/chapters/${c.id}/revisions`);
+    if (rev.list.length) {
+      const keep = rev.list.find((x) => x.id === rev.selectedId) || rev.list[0];
+      await selectRevision(keep.id);
+    } else {
+      rev.selectedId = null;
+      rev.selected = null;
+    }
+  } catch (e) {
+    store.toast('加载版本历史失败：' + e.message, 'err');
+  } finally {
+    rev.loading = false;
+  }
+}
+
+async function selectRevision(id) {
+  const c = ch.value;
+  if (!c || !id) return;
+  rev.selectedId = id;
+  rev.detailLoading = true;
+  try {
+    rev.selected = await api.get(`/projects/${store.currentId}/chapters/${c.id}/revisions/${id}`);
+  } catch (e) {
+    store.toast('读取快照详情失败：' + e.message, 'err');
+  } finally {
+    rev.detailLoading = false;
+  }
+}
+
+async function saveManualRevision() {
+  const c = ch.value;
+  if (!c || rev.saving) return;
+  const label = window.prompt('为当前版本快照起个标签（如：初稿定型 / 改对白前）：', '手动快照');
+  if (label === null) return;
+  rev.saving = true;
+  try {
+    await flushNow();
+    const res = await api.post(`/projects/${store.currentId}/chapters/${c.id}/revisions`, {
+      label: label.trim() || '手动快照',
+      force: true,
+    });
+    store.toast(res.skipped ? '当前内容已存在相同快照' : '已保存版本快照');
+    await loadRevisionList();
+  } catch (e) {
+    store.toast('保存快照失败：' + e.message, 'err');
+  } finally {
+    rev.saving = false;
+  }
+}
+
+async function restoreRevision() {
+  const c = ch.value;
+  if (!c || !rev.selected || rev.restoring) return;
+  if (!window.confirm(`确定回滚到「${rev.selected.label}」（${fmtNum(rev.selected.wordCount)} 字）？当前内容会自动另存为「回滚前自动备份」。`)) return;
+  rev.restoring = true;
+  try {
+    await flushNow();
+    const res = await api.post(`/projects/${store.currentId}/chapters/${c.id}/revisions/${rev.selected.id}/restore`);
+    if (res.item) {
+      applyBodyContent(c, res.item.content || '');
+      c.summary = res.item.summary || '';
+      c.updatedAt = res.item.updatedAt;
+      lastSaved = { id: c.id, content: c.content, title: c.title, summary: c.summary };
+    }
+    store.toast(`已回滚到「${rev.selected.label}」（原稿已自动备份）`);
+    await loadRevisionList();
+  } catch (e) {
+    store.toast('回滚失败：' + e.message, 'err');
+  } finally {
+    rev.restoring = false;
+  }
+}
+
+async function deleteRevision(id) {
+  const c = ch.value;
+  if (!c || !id) return;
+  try {
+    await api.del(`/projects/${store.currentId}/chapters/${c.id}/revisions/${id}`);
+    await loadRevisionList();
+  } catch (e) {
+    store.toast('删除快照失败：' + e.message, 'err');
+  }
+}
+
+/* ---------- 写作台右侧「📎 速查」抽屉（Codex + 伏笔雷达 + 上章） ---------- */
+const codex = reactive({
+  open: false,
+  tab: 'foreshadow', // 'foreshadow' | 'chars' | 'settings' | 'prev'
+  query: '',
+});
+
+function toggleCodex() {
+  codex.open = !codex.open;
+  if (codex.open && discuss.open) discuss.open = false;
+}
+
+const currentChIdx = computed(() => (ch.value ? store.chapters.findIndex((x) => x.id === ch.value.id) : -1));
+const prevChapterObj = computed(() => (currentChIdx.value > 0 ? store.chapters[currentChIdx.value - 1] : null));
+const chapterTitleOf = (id) => {
+  const f = store.chapters.find((x) => x.id === id);
+  return f ? f.title : '';
+};
+
+const codexForeshadows = computed(() => {
+  const idx = currentChIdx.value;
+  const idxOf = new Map(store.chapters.map((c, i) => [c.id, i]));
+  const q = codex.query.trim().toLowerCase();
+  return store.foreshadow
+    .map((f) => {
+      const pIdx = idxOf.has(f.plantedChapter) ? idxOf.get(f.plantedChapter) : -99;
+      const rIdx = idxOf.has(f.payoffChapter) ? idxOf.get(f.payoffChapter) : -99;
+      const isRelated = idx >= 0 && ((pIdx >= idx - 1 && pIdx <= idx + 1) || (rIdx >= idx - 1 && rIdx <= idx + 2));
+      return { ...f, isRelated, plantedTitle: chapterTitleOf(f.plantedChapter), payoffTitle: chapterTitleOf(f.payoffChapter) };
+    })
+    .filter((f) => !q || (f.title + ' ' + f.content + ' ' + (f.notes || '')).toLowerCase().includes(q))
+    .sort((a, b) => (b.isRelated ? 1 : 0) - (a.isRelated ? 1 : 0) || (a.status === '未回收' ? -1 : 1));
+});
+
+const relatedForeshadowCount = computed(() => codexForeshadows.value.filter((f) => f.isRelated && f.status === '未回收').length);
+
+const codexCharacters = computed(() => {
+  const c = ch.value;
+  const hay = c ? (c.summary || '') + '\n' + (c.content || '') : '';
+  const q = codex.query.trim().toLowerCase();
+  return store.characters
+    .map((p) => {
+      const mentioned = [p.name, p.alias].some((n) => n && String(n).trim().length >= 2 && hay.includes(String(n).trim()));
+      return { ...p, mentioned };
+    })
+    .filter((p) => !q || (p.name + ' ' + (p.alias || '') + ' ' + (p.role || '') + ' ' + (p.camp || '') + ' ' + (p.personality || '')).toLowerCase().includes(q))
+    .sort((a, b) => (b.mentioned ? 1 : 0) - (a.mentioned ? 1 : 0) || (a.status === '在场' ? -1 : 1));
+});
+
+const codexSettings = computed(() => {
+  const q = codex.query.trim().toLowerCase();
+  return store.settings.filter((s) => !q || (s.title + ' ' + (s.category || '') + ' ' + (s.content || '') + ' ' + (s.tags || '')).toLowerCase().includes(q));
+});
 
 function applyBodyContent(c, nextContent) {
   const oldWc = countWords(c.content);
@@ -208,7 +394,7 @@ function goContext() {
 
 /* ---------- AI 助手（DeepSeek） ---------- */
 const AI_TASKS = [
-  { k: 'fromSummary', label: '按思路完善整章', hint: '结合总纲、本章简介与上方写作思路，完善 2500—3000 字完整章节', words: 2800, presets: [2500, 2800, 3000] },
+  { k: 'fromSummary', label: '按思路写整章（分场）', hint: '按分场写作思路逐场写出 2500—3000 字完整章节，每场有局面变化、结尾落细纲钩子', words: 2800, presets: [2500, 2800, 3000] },
   { k: 'continue', label: '按思路续写', hint: '接当前正文继续往下写', words: 1000, presets: [800, 1200, 2000, 2800] },
   { k: 'polish', label: '润色去 AI 味', hint: '只改语言，去 AI 感叹与现代词', words: 0, presets: [] },
   { k: 'check', label: '一致性检查', hint: 'AI 味 / 现代词 / 人设 / 史实 / 伏笔', words: 0, presets: [] },
@@ -218,7 +404,8 @@ const ai = reactive({
   open: false,
   task: 'fromSummary',
   instruction: '',
-  withLibrary: true,
+  withLibrary: false,
+  autoReview: true,
   loading: false,
   result: '',
   error: '',
@@ -231,6 +418,18 @@ const ai = reactive({
   planCached: false,
   planExpanded: true,
   planChapterId: null,
+  // 审稿门禁结果
+  review: null,
+  reviewExpanded: true,
+  reviewBusy: false,
+  showDiff: false,
+  // 结构化事实快照（JSON Fact Sheet）
+  snapExpanded: false,
+  snapBusy: false,
+});
+const aiResultDiffOps = computed(() => {
+  if (!ai.result || !ch.value || !['fromSummary', 'polish'].includes(ai.task)) return [];
+  return diffParagraphs(ch.value.content || '', ai.result || '');
 });
 let planSeq = 0;
 const aiSummaryBusy = ref(false);
@@ -344,6 +543,7 @@ function selectAiTask(k) {
   ai.result = '';
   ai.error = '';
   ai.meta = '';
+  ai.review = null;
 }
 
 async function loadChapterPlan(force = false) {
@@ -417,6 +617,7 @@ async function runAi() {
   ai.result = '';
   ai.error = '';
   ai.meta = '';
+  ai.review = null;
   try {
     await flushNow();
     const res = await api.post(`/projects/${store.currentId}/ai/write`, {
@@ -426,17 +627,78 @@ async function runAi() {
       writingPlan: ai.plan.trim(),
       targetWords: ai.targetWords || (ai.task === 'fromSummary' ? 2800 : 1000),
       withLibrary: ai.withLibrary,
+      autoReview: ai.autoReview,
     });
     if (ai.plan.trim()) c.writingPlan = ai.plan.trim();
     ai.result = res.content || '';
+    ai.review = res.review || null;
+    ai.reviewExpanded = !!(ai.review && (!ai.review.passed || ai.review.repaired));
     if (ai.result) ai.planExpanded = false; // 生成正文后自动折叠思路，方便审阅正文
     const u = res.usage || {};
-    ai.meta = `模型 ${res.model || 'deepseek'} · 生成 ${fmtNum(countWords(ai.result))} 字 · 全库上下文 ${fmtNum(res.contextWords || 0)} 字 · 消耗 ${fmtNum((u.prompt_tokens || 0) + (u.completion_tokens || 0))} tokens`;
+    const gateTxt = ai.review && ai.review.score != null
+      ? ` · 门禁 ${ai.review.score}分${ai.review.repaired ? '（已自动修稿）' : ai.review.passed ? '（通过）' : '（有待修项）'}`
+      : '';
+    ai.meta = `模型 ${res.model || 'deepseek'} · 生成 ${fmtNum(countWords(ai.result))} 字${res.scenes ? ' · 分 ' + res.scenes + ' 场' : ''}${gateTxt} · 消耗 ${fmtNum((u.prompt_tokens || 0) + (u.completion_tokens || 0))} tokens`;
     if (!ai.result) ai.error = 'AI 没有返回内容，请重试';
   } catch (e) {
     ai.error = e.message || '生成失败';
   } finally {
     ai.loading = false;
+  }
+}
+
+async function runBodyReview(autoRepair = false) {
+  const c = ch.value;
+  if (!c || ai.reviewBusy || ai.loading) return;
+  const target = (ai.result && ai.task !== 'check' && ai.task !== 'free' ? ai.result : c.content || '').trim();
+  if (!target) {
+    store.toast('没有可审校的正文', 'err');
+    return;
+  }
+  ai.reviewBusy = true;
+  ai.error = '';
+  try {
+    await flushNow();
+    const res = await api.post(`/projects/${store.currentId}/ai/review`, {
+      chapterId: c.id,
+      content: target,
+      autoRepair,
+    });
+    ai.review = res.review || null;
+    ai.reviewExpanded = true;
+    if (res.repaired && res.repairedContent) {
+      ai.result = res.repairedContent;
+      store.toast(`审稿门禁已完成外科修稿（原 ${ai.review.score} 分），请审阅后写入正文`);
+    } else if (ai.review && ai.review.passed) {
+      store.toast(`审稿门禁通过（${ai.review.score} 分）`);
+    } else if (ai.review) {
+      store.toast(`审稿完成（${ai.review.score} 分）：发现 ${(ai.review.issues || []).length} 处问题`);
+    }
+  } catch (e) {
+    ai.error = e.message || '审稿门禁失败';
+  } finally {
+    ai.reviewBusy = false;
+  }
+}
+
+async function refreshSnapshot(force = false) {
+  const c = ch.value;
+  if (!c || ai.snapBusy) return;
+  if (!(c.content || '').trim()) {
+    store.toast('本章还没有正文，无法提取事实快照', 'err');
+    return;
+  }
+  ai.snapBusy = true;
+  try {
+    await flushNow();
+    const res = await api.post(`/projects/${store.currentId}/ai/snapshot`, { chapterId: c.id, force });
+    c.stateSnapshot = res.stateSnapshot || null;
+    ai.snapExpanded = true;
+    store.toast(res.cached ? '事实快照已是最新' : '已提取本章结构化事实快照（供下一章硬约束承接）');
+  } catch (e) {
+    store.toast('快照提取失败：' + (e.message || '未知错误'), 'err');
+  } finally {
+    ai.snapBusy = false;
   }
 }
 
@@ -537,6 +799,7 @@ function toggleDiscuss() {
   if (!ch.value) return;
   discuss.open = !discuss.open;
   if (discuss.open) {
+    codex.open = false;
     flushNow();
     if (discuss.loadedChapterId !== ch.value.id) {
       loadDiscussions(ch.value.id);
@@ -767,11 +1030,13 @@ async function syncChapter(auto = false) {
       res.memory ? store.reload('memory') : Promise.resolve(),
     ]);
     if (res.summaryUpdated) c.summary = res.summary;
+    if (res.stateSnapshot) c.stateSnapshot = res.stateSnapshot;
     const parts = [];
     if (res.newCharacters && res.newCharacters.length) parts.push(`新增人物 ${res.newCharacters.length} 人（${res.newCharacters.join('、')}）`);
     if (res.characterUpdates && res.characterUpdates.length) parts.push(`人物状态更新 ${res.characterUpdates.length} 人`);
     if (res.timeline && res.timeline.created) parts.push(`时间线 ${res.timeline.created} 条`);
     if (res.summaryUpdated) parts.push('本章摘要已更新');
+    if (res.stateSnapshot) parts.push('事实快照已更新');
     if (res.memory) parts.push('大纲影响已记入记忆');
     store.toast(parts.length ? `已同步本章：${parts.join('；')}` : '本章暂无可同步的新增内容');
   } catch (e) {
@@ -783,6 +1048,10 @@ async function syncChapter(auto = false) {
 
 /* ---------- 生命周期 ---------- */
 function onKeydown(e) {
+  if (e.key === 'Escape' && rev.open) {
+    rev.open = false;
+    return;
+  }
   if (e.key === 'Escape' && ai.open) {
     closeAi();
     return;
@@ -872,8 +1141,17 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
             ↶ 撤回
           </button>
           <button class="btn btn-sm" @click="store.openModal('chapter', ch)">章节设置</button>
+          <button class="btn btn-sm" title="查看本章历史快照、逐段 Diff 对比与一键回滚" @click="openRevisions">◷ 版本</button>
           <button class="btn btn-sm btn-char" title="根据当前剧情 AI 生成一个路人/配角/主角团人物，合理不突兀，保存进人物库" @click="openCharDlg">＋ 人物</button>
           <button class="btn btn-sm btn-ai" title="串联全库资料：续写 / 写初稿 / 润色 / 一致性检查" @click="openAi">✦ AI 助手</button>
+          <button
+            class="btn btn-sm btn-discuss"
+            :class="{ active: codex.open }"
+            title="不离开编辑器随时速查：伏笔雷达 / 人物卡 / 世界观 / 上章结尾与事实快照"
+            @click="toggleCodex"
+          >
+            📎 速查<span v-if="relatedForeshadowCount" class="btn-badge">{{ relatedForeshadowCount }}</span>
+          </button>
           <button
             class="btn btn-sm btn-discuss"
             :class="{ active: discuss.open }"
@@ -935,6 +1213,93 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
           <span class="hint">文字自动保存到 MongoDB · Ctrl/⌘+S 立即保存</span>
         </div>
       </section>
+
+      <!-- 右侧：设定速查 & 伏笔雷达（Codex 抽屉） -->
+      <aside v-if="codex.open" class="discuss-rail codex-rail panel">
+        <div class="discuss-head">
+          <div class="discuss-title">
+            <span>📎 设定速查 · 伏笔雷达</span>
+            <small>边写边查，不离开编辑器</small>
+          </div>
+          <button class="icon-btn" title="收起速查栏" @click="codex.open = false">✕</button>
+        </div>
+
+        <div class="codex-tabs">
+          <button :class="{ active: codex.tab === 'foreshadow' }" @click="codex.tab = 'foreshadow'">
+            伏笔<small v-if="relatedForeshadowCount">{{ relatedForeshadowCount }}</small>
+          </button>
+          <button :class="{ active: codex.tab === 'chars' }" @click="codex.tab = 'chars'">人物</button>
+          <button :class="{ active: codex.tab === 'settings' }" @click="codex.tab = 'settings'">设定</button>
+          <button :class="{ active: codex.tab === 'prev' }" @click="codex.tab = 'prev'">上章</button>
+        </div>
+
+        <input v-if="codex.tab !== 'prev'" v-model="codex.query" class="inp codex-search" placeholder="筛选名称、内容或标签…" />
+
+        <div class="codex-list">
+          <template v-if="codex.tab === 'foreshadow'">
+            <div v-if="!codexForeshadows.length" class="hint" style="padding: 16px; text-align: center">无匹配伏笔</div>
+            <div v-for="f in codexForeshadows" :key="f.id" class="codex-card" :class="{ hot: f.isRelated && f.status === '未回收' }">
+              <div class="cc-top">
+                <b>{{ f.title }}</b>
+                <span class="badge" :class="f.status === '未回收' ? 'badge-gold' : 'badge-dim'">{{ f.status }}</span>
+                <span v-if="f.isRelated && f.status === '未回收'" class="badge badge-pink">本章相关</span>
+              </div>
+              <div class="cc-meta">
+                <span v-if="f.plantedTitle">埋：{{ f.plantedTitle }}</span>
+                <span v-if="f.payoffTitle"> → 收：{{ f.payoffTitle }}</span>
+              </div>
+              <p class="cc-body">{{ f.content }}</p>
+            </div>
+          </template>
+
+          <template v-else-if="codex.tab === 'chars'">
+            <div v-if="!codexCharacters.length" class="hint" style="padding: 16px; text-align: center">无匹配人物</div>
+            <div v-for="p in codexCharacters" :key="p.id" class="codex-card" :class="{ hot: p.mentioned }">
+              <div class="cc-top">
+                <b>{{ p.name }}</b>
+                <span v-if="p.alias" class="hint">（{{ p.alias }}）</span>
+                <span class="badge" :class="p.status === '在场' ? 'badge-green' : 'badge-dim'">{{ p.status }}</span>
+                <span v-if="p.mentioned" class="badge badge-cyan">本章出场</span>
+              </div>
+              <div class="cc-meta">{{ p.role }}{{ p.age ? ' · ' + p.age + '岁' : '' }}{{ p.camp ? ' · ' + p.camp : '' }}</div>
+              <p v-if="p.personality" class="cc-body">{{ p.personality }}</p>
+              <p v-if="p.relations" class="cc-body dim">关系：{{ p.relations }}</p>
+            </div>
+          </template>
+
+          <template v-else-if="codex.tab === 'settings'">
+            <div v-if="!codexSettings.length" class="hint" style="padding: 16px; text-align: center">无匹配设定</div>
+            <div v-for="s in codexSettings" :key="s.id" class="codex-card">
+              <div class="cc-top">
+                <b>{{ s.title }}</b>
+                <span class="badge badge-violet">{{ s.category }}</span>
+              </div>
+              <p class="cc-body">{{ truncate(s.content, 240) }}</p>
+            </div>
+          </template>
+
+          <template v-else>
+            <div v-if="!prevChapterObj" class="hint" style="padding: 16px; text-align: center">这是第一章，没有上一章。</div>
+            <template v-else>
+              <div class="codex-card hot">
+                <div class="cc-top"><b>{{ prevChapterObj.title }}</b><span class="badge badge-cyan">{{ fmtNum(countWords(prevChapterObj.content)) }} 字</span></div>
+                <p v-if="prevChapterObj.summary" class="cc-body">{{ prevChapterObj.summary }}</p>
+              </div>
+              <div v-if="prevChapterObj.stateSnapshot" class="codex-card">
+                <div class="cc-top"><b>🗂 上章结束事实快照</b></div>
+                <div class="cc-meta" v-if="prevChapterObj.stateSnapshot.time">时间：{{ prevChapterObj.stateSnapshot.time }}</div>
+                <div class="cc-meta" v-if="prevChapterObj.stateSnapshot.location">地点：{{ prevChapterObj.stateSnapshot.location }}</div>
+                <div class="cc-meta" v-if="prevChapterObj.stateSnapshot.cashOnHand">银钱：{{ prevChapterObj.stateSnapshot.cashOnHand }}</div>
+                <p v-if="prevChapterObj.stateSnapshot.summaryDelta" class="cc-body">{{ prevChapterObj.stateSnapshot.summaryDelta }}</p>
+              </div>
+              <div v-if="prevChapterObj.content" class="codex-card">
+                <div class="cc-top"><b>上章结尾原文</b></div>
+                <p class="cc-body serif">{{ prevChapterObj.content.slice(-900) }}</p>
+              </div>
+            </template>
+          </template>
+        </div>
+      </aside>
 
       <!-- 右侧：边写边聊 · 实时讨论与改稿面板 -->
       <aside v-if="discuss.open" class="discuss-rail panel">
@@ -1114,7 +1479,7 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
           <!-- 自动生成的本章写作思路（依据总纲 + 本章简介 + 全库资料） -->
           <div class="ai-plan-box">
             <div class="ai-plan-head">
-              <span class="ap-title">📋 本章写作思路（按总纲与本章简介自动规划 · 2500—3000 字骨架）</span>
+              <span class="ap-title">📋 本章写作思路（分场调度表 · 每场目标 / 阻力 / 转折 / 对白要点）</span>
               <span v-if="ai.planLoading" class="ap-tag loading">生成中…</span>
               <span v-else-if="ai.plan && ai.planCached" class="ap-tag cached">已缓存</span>
               <span v-else-if="ai.plan" class="ap-tag">已生成 · 可直接修改</span>
@@ -1135,7 +1500,7 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
             </div>
             <div v-if="ai.planLoading" class="ai-loading" style="padding: 8px 2px">
               <div class="loader"></div>
-              <span>正在串联总纲、本章简介与全库资料，梳理本章 2500—3000 字写作思路…</span>
+              <span>正在梳理本章细纲、上一章结尾与出场人物，生成分场写作思路…</span>
             </div>
             <div v-else-if="ai.planError" class="ai-error">⚠ {{ ai.planError }}</div>
             <textarea
@@ -1144,7 +1509,7 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
               class="ai-plan-edit"
               rows="7"
               spellcheck="false"
-              placeholder="本章写作思路将自动显示在这里，你可以直接增删改节拍，下方点击生成正文时会严格按此思路执行…"
+              placeholder="本章分场写作思路将自动显示在这里（硬事实 / 每场目标·阻力·转折 / 对白要点 / 收尾钩子），可直接增删改；下方生成正文会严格按它执行…"
               @blur="saveEditedPlan"
             ></textarea>
           </div>
@@ -1178,7 +1543,7 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
 
           <div class="hint" style="margin-top: -4px">
             <template v-if="ai.task === 'fromSummary'">
-              将严格依据<b>上方写作思路 + 总纲 + 本章简介 + 全库资料</b>，写出约 <b>{{ ai.targetWords }} 字（2500—3000 字）</b>完整章节（若本章已有短草稿会自动衔接完善），去 AI 味、自然过渡、不强行留钩子。
+              将严格依据<b>上方分场写作思路 + 本章细纲 + 上一章结尾原文 + 出场人物卡</b>，<b>分场逐段</b>写出约 <b>{{ ai.targetWords }} 字（2500—3000 字）</b>完整章节（每场都有局面变化，对白有意图，结尾落在细纲钩子上）；若本章已有草稿则衔接完善。
             </template>
             <template v-else-if="ai.task === 'continue'">
               将承接本章已有正文，按上方写作思路续写约 <b>{{ ai.targetWords }} 字</b>。
@@ -1197,32 +1562,126 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
           ></textarea>
 
           <label class="toggle" style="padding-left: 0">
-            <input type="checkbox" v-model="ai.withLibrary" :disabled="ai.loading || ai.planLoading" />
+            <input type="checkbox" v-model="ai.autoReview" :disabled="ai.loading || ai.planLoading" />
             <span class="tk"></span>
             <span class="tt">
-              <b>全库串联：附带大纲与资料库（默认开启，含总纲、历史人物使用表与考据）</b>
-              <small>默认全量带入，确保思路与正文严格按库里已有大纲与史实写作、绝不乱造</small>
+              <b>写后自动审稿门禁 + 外科修稿（推荐开启）</b>
+              <small>生成后自动用低温度审校逻辑矛盾、算错数字、牛头不对马嘴对白、AI 套话与重复动作，发现硬伤自动修稿</small>
             </span>
           </label>
 
+          <label class="toggle" style="padding-left: 0">
+            <input type="checkbox" v-model="ai.withLibrary" :disabled="ai.loading || ai.planLoading" />
+            <span class="tk"></span>
+            <span class="tt">
+              <b>附带全库原文（默认关闭；开启才把整本总纲等约 11 万字全部带入）</b>
+              <small>关闭时用紧凑「章节写作包」（本章细纲 + 上一章事实快照与结尾原文 + 出场人物卡 + 相关设定），模型更记得住数字和衔接</small>
+            </span>
+          </label>
+
+          <!-- 本章结构化事实快照（JSON Fact Sheet） -->
+          <div class="ai-snap-box">
+            <div class="ai-plan-head">
+              <span class="ap-title">🗂 本章事实快照（JSON Fact Sheet · 下一章硬约束）</span>
+              <span v-if="ch.stateSnapshot" class="ap-tag cached">已记录</span>
+              <span v-else class="ap-tag">尚未提取</span>
+              <div class="ap-actions">
+                <button class="btn btn-sm" :disabled="ai.snapBusy || !(ch.content || '').trim()" @click="refreshSnapshot(true)">
+                  {{ ai.snapBusy ? '提取中…' : ch.stateSnapshot ? '↻ 更新快照' : '✦ 提取快照' }}
+                </button>
+                <button v-if="ch.stateSnapshot" class="btn btn-sm" @click="ai.snapExpanded = !ai.snapExpanded">
+                  {{ ai.snapExpanded ? '收起' : '查看' }}
+                </button>
+              </div>
+            </div>
+            <div v-if="ai.snapExpanded && ch.stateSnapshot" class="ai-snap-grid">
+              <div v-if="ch.stateSnapshot.time"><b>结束时间：</b>{{ ch.stateSnapshot.time }}</div>
+              <div v-if="ch.stateSnapshot.location"><b>结束地点：</b>{{ ch.stateSnapshot.location }}</div>
+              <div v-if="ch.stateSnapshot.cashOnHand"><b>手头银钱：</b>{{ ch.stateSnapshot.cashOnHand }}</div>
+              <div v-if="ch.stateSnapshot.summaryDelta" class="full"><b>局面变化：</b>{{ ch.stateSnapshot.summaryDelta }}</div>
+              <div v-if="ch.stateSnapshot.debts && ch.stateSnapshot.debts.length" class="full"><b>债务期限：</b>{{ ch.stateSnapshot.debts.join('；') }}</div>
+              <div v-if="ch.stateSnapshot.keyItems && ch.stateSnapshot.keyItems.length" class="full"><b>关键物件：</b>{{ ch.stateSnapshot.keyItems.join('；') }}</div>
+              <div v-if="ch.stateSnapshot.openCommitments && ch.stateSnapshot.openCommitments.length" class="full"><b>未结约定：</b>{{ ch.stateSnapshot.openCommitments.join('；') }}</div>
+            </div>
+          </div>
+
           <div class="ai-result-actions">
-            <button class="btn btn-neon" :disabled="ai.loading || ai.planLoading" @click="runAi">
+            <button class="btn btn-neon" :disabled="ai.loading || ai.planLoading || ai.reviewBusy" @click="runAi">
               <template v-if="ai.planLoading">等待思路生成…</template>
-              <template v-else-if="ai.loading">整章生成中…</template>
+              <template v-else-if="ai.loading">分场生成与门禁中…</template>
               <template v-else-if="ai.result">重新生成</template>
-              <template v-else-if="ai.task === 'fromSummary'">✦ 按思路完善整章（约 {{ ai.targetWords }} 字）</template>
+              <template v-else-if="ai.task === 'fromSummary'">✦ 按思路写整章（分场 · 约 {{ ai.targetWords }} 字）</template>
               <template v-else-if="ai.task === 'continue'">✦ 按思路续写（约 {{ ai.targetWords }} 字）</template>
               <template v-else>开始生成</template>
             </button>
+            <button class="btn btn-ai" :disabled="ai.loading || ai.reviewBusy || !(ai.result || (ch.content || '').trim())" @click="runBodyReview(false)">
+              {{ ai.reviewBusy ? '审校中…' : '🛡 独立审稿门禁' }}
+            </button>
+            <button v-if="ai.review && !ai.review.passed && !ai.review.repaired" class="btn btn-undo" :disabled="ai.loading || ai.reviewBusy" @click="runBodyReview(true)">
+              {{ ai.reviewBusy ? '修稿中…' : '✦ 按报告自动修稿' }}
+            </button>
             <span v-if="ai.meta" class="hint" style="align-self: center; margin-left: 4px">{{ ai.meta }}</span>
           </div>
+
+          <!-- 审稿门禁结果卡 -->
+          <div v-if="ai.review" class="ai-review-box" :class="{ ok: ai.review.passed, warn: !ai.review.passed }">
+            <div class="ai-plan-head">
+              <span class="ap-title">
+                🛡 审稿门禁：
+                <b v-if="ai.review.score != null">{{ ai.review.score }} 分</b>
+                <template v-if="ai.review.repaired"> · 已自动外科修稿</template>
+                <template v-else-if="ai.review.passed"> · 通过</template>
+                <template v-else-if="ai.review.error"> · {{ ai.review.error }}</template>
+                <template v-else> · 发现 {{ (ai.review.issues || []).length }} 处待修</template>
+              </span>
+              <span v-if="ai.review.lint && ai.review.lint.hits && ai.review.lint.hits.length" class="ap-tag">
+                代码扫描 {{ ai.review.lint.hits.length }} 项
+              </span>
+              <span v-else-if="ai.review.lint" class="ap-tag cached">代码扫描 0 硬伤</span>
+              <div class="ap-actions">
+                <button class="btn btn-sm" @click="ai.reviewExpanded = !ai.reviewExpanded">
+                  {{ ai.reviewExpanded ? '收起' : '展开详情' }}
+                </button>
+              </div>
+            </div>
+            <div v-if="ai.review.summary" class="rv-summary">{{ ai.review.summary }}</div>
+            <div v-if="ai.review.repairNote" class="hint">{{ ai.review.repairNote }}</div>
+            <div v-if="ai.reviewExpanded" class="rv-body">
+              <div v-if="ai.review.lint && ai.review.lint.hits && ai.review.lint.hits.length" class="rv-lint">
+                <span v-for="(h, hi) in ai.review.lint.hits" :key="hi" class="rv-pill" :class="'sev-' + h.severity">{{ h.msg }}</span>
+              </div>
+              <div v-if="ai.review.issues && ai.review.issues.length" class="rv-list">
+                <div v-for="(it, ii) in ai.review.issues" :key="ii" class="rv-item" :class="'sev-' + (it.severity || 'med')">
+                  <div class="rv-item-head">
+                    <span class="rv-sev">{{ it.severity === 'high' ? '严重' : it.severity === 'low' ? '轻微' : '中度' }}</span>
+                    <span class="rv-type">{{ ({ logic: '逻辑', dialogue: '对话', continuity: '连贯', ai_flavor: 'AI味', anachronism: '出戏词', repeat: '重复' })[it.type] || it.type }}</span>
+                    <span class="rv-prob">{{ it.problem }}</span>
+                  </div>
+                  <div v-if="it.quote" class="rv-quote">「{{ it.quote }}」</div>
+                  <div v-if="it.fix" class="rv-fix">→ 建议：{{ it.fix }}</div>
+                </div>
+              </div>
+              <div v-else-if="ai.review.passed" class="hint">未发现逻辑矛盾、答非所问的对话或严重出戏词。</div>
+            </div>
+          </div>
+
           <div v-if="ai.loading" class="ai-loading">
             <div class="loader"></div>
-            <span>DeepSeek 正在按思路与全库资料精写整章（2500—3000 字约需 30—90 秒，等待期间请勿关闭面板）…</span>
+            <span>DeepSeek 正在按思路分场写作（每场附交接卡防瞬移/重复）并执行审稿门禁…</span>
           </div>
           <div v-if="ai.error" class="ai-error">⚠ {{ ai.error }}</div>
           <template v-if="ai.result">
-            <textarea v-model="ai.result" class="ai-result" rows="13" spellcheck="false"></textarea>
+            <div v-if="['fromSummary', 'polish'].includes(ai.task) && (ch.content || '').trim()" style="display: flex; align-items: center; gap: 8px">
+              <button class="btn btn-sm" :class="{ 'btn-neon': !ai.showDiff }" @click="ai.showDiff = false">编辑文本</button>
+              <button class="btn btn-sm" :class="{ 'btn-neon': ai.showDiff }" @click="ai.showDiff = true">对比正文差异（Diff）</button>
+            </div>
+            <div v-if="ai.showDiff && aiResultDiffOps.length" class="diff-view">
+              <div v-for="(op, di) in aiResultDiffOps" :key="di" class="diff-line" :class="'d-' + op.type">
+                <span class="diff-sign">{{ op.type === 'add' ? '+' : op.type === 'del' ? '−' : ' ' }}</span>
+                <span class="diff-text">{{ op.text }}</span>
+              </div>
+            </div>
+            <textarea v-else v-model="ai.result" class="ai-result" rows="13" spellcheck="false"></textarea>
             <div class="ai-result-actions">
               <button
                 v-if="ai.task === 'fromSummary' || ai.task === 'polish'"
@@ -1250,6 +1709,74 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
               </button>
               <button class="btn" :disabled="ai.loading" @click="copyAi">复制</button>
               <span class="hint" style="align-self: center; margin-left: auto">{{ fmtNum(countWords(ai.result)) }} 字（可先在上方修改）</span>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <!-- 版本历史与 Diff 回滚弹窗 -->
+    <div v-if="rev.open" class="modal-mask" @click.self="rev.open = false">
+      <div class="modal rev-modal" role="dialog" aria-modal="true">
+        <div class="modal-head">
+          <h2>◷ 版本历史与 Diff 回滚 · {{ ch.title }}</h2>
+          <div style="display: flex; gap: 8px; align-items: center">
+            <button class="btn btn-sm btn-neon" :disabled="rev.saving" @click="saveManualRevision">
+              {{ rev.saving ? '保存中…' : '＋ 保存当前快照' }}
+            </button>
+            <button class="icon-btn" title="关闭 (Esc)" @click="rev.open = false">✕</button>
+          </div>
+        </div>
+        <div class="modal-body rev-body">
+          <div v-if="rev.loading" class="ai-loading"><div class="loader"></div><span>加载历史版本…</span></div>
+          <div v-else-if="!rev.list.length" class="empty" style="margin: 0; grid-column: 1 / -1">
+            <h3>暂无历史快照</h3>
+            <p>以后每次使用 AI 写入/替换/润色正文时都会自动备份；也可以点击右上角手动保存里程碑。</p>
+          </div>
+          <template v-else>
+            <aside class="rev-list">
+              <div
+                v-for="r in rev.list"
+                :key="r.id"
+                class="rev-item"
+                :class="{ active: r.id === rev.selectedId }"
+                @click="selectRevision(r.id)"
+              >
+                <div class="rev-label">{{ r.label }}</div>
+                <div class="rev-meta">{{ fmtTime(r.createdAt) }} · {{ fmtNum(r.wordCount) }} 字</div>
+                <button class="rev-del" title="删除此快照" @click.stop="deleteRevision(r.id)">✕</button>
+              </div>
+            </aside>
+            <div class="rev-detail">
+              <div v-if="rev.detailLoading" class="ai-loading"><div class="loader"></div><span>读取快照…</span></div>
+              <template v-else-if="rev.selected">
+                <div class="rev-detail-head">
+                  <div>
+                    <b>{{ rev.selected.label }}</b>
+                    <span class="hint" style="margin-left: 8px">
+                      快照 {{ fmtNum(rev.selected.wordCount) }} 字 → 当前 {{ fmtNum(countWords(ch.content)) }} 字
+                      （<span style="color: var(--green)">+{{ revDiffStats.add }}</span> / <span style="color: #ff8ca3">-{{ revDiffStats.del }}</span> 段）
+                    </span>
+                  </div>
+                  <div style="display: flex; gap: 8px; align-items: center">
+                    <label class="db-lib-toggle"><input type="checkbox" v-model="rev.onlyDiff" /><span>只看差异</span></label>
+                    <button class="btn btn-sm btn-undo" :disabled="rev.restoring" @click="restoreRevision">
+                      {{ rev.restoring ? '回滚中…' : '↺ 回滚到此版本' }}
+                    </button>
+                  </div>
+                </div>
+                <div class="diff-view rev-diff">
+                  <template v-for="(op, di) in revDiffOps" :key="di">
+                    <div v-if="!rev.onlyDiff || op.type !== 'eq'" class="diff-line" :class="'d-' + op.type">
+                      <span class="diff-sign">{{ op.type === 'add' ? '+' : op.type === 'del' ? '−' : ' ' }}</span>
+                      <span class="diff-text">{{ op.text }}</span>
+                    </div>
+                  </template>
+                  <div v-if="revDiffStats.add === 0 && revDiffStats.del === 0" class="hint" style="padding: 12px; text-align: center">
+                    该快照与当前正文完全一致。
+                  </div>
+                </div>
+              </template>
             </div>
           </template>
         </div>
