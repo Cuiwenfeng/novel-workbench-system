@@ -1,5 +1,5 @@
-// 总纲解析器 v6：把《晚明金融海商》总纲 v6.0 细化版（Markdown）解析为结构化数据
-// 结构：# 第X编 → ## 节（第四编为卷、第五编为三十章分布/第N章）→ ### 卷内子节（核心矛盾/阶段总表/阶段X/卷末结算）
+// 总纲解析器 v7（完全兼容 v6.0 与 v7.0 爆款争霸版）：
+// 把《晚明金融海商》总纲（Markdown）解析为结构化数据，供 OutlineView 可视化作战台使用
 // 纯函数、无依赖；前端 OutlineView 与 Node 测试共用
 
 const CN_NUM = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
@@ -8,15 +8,18 @@ const RE_PART = /^第([一二三四五六七八九十]+)编[\s\u3000]+(.+)$/;
 const RE_VOL = /^卷([一二三四五六])[\s\u3000]+(.+?)（(\d{4})\s*[—\-–~至]\s*(\d{4})\s*[｜|丨]\s*(\d+)\s*章）\s*$/;
 const RE_STAGE = /^阶段([一二三四五六七八九十]+)[\s\u3000]+(.+?)（第\s*(\d+)\s*[—\-–~至]\s*(\d+)\s*章）\s*$/;
 const RE_UNIT = /^\*\*(\d+)-(\d+)[\s\u3000]+(.+?)（第\s*(\d+)\s*[—\-–~至]\s*(\d+)\s*章）\*\*\s*$/;
-const RE_UNIT_FIELD = /^([\u4e00-\u9fff]{2,6})[：:]\s*(.*)$/;
+const RE_UNIT_FIELD = /^([\u4e00-\u9fff／/]{2,10})(?:（[^）]*）)?[：:]\s*(.*)$/;
 const RE_CH = /^第(\d+)章[\s\u3000]+(.+)$/;
-const RE_CH_FIELD = /^\*\*([^*]{1,10})\*\*[：:]\s*(.*)$/;
+const RE_CH_FIELD = /^\*\*([^*]{1,12})\*\*[：:]\s*(.*)$/;
 const RE_CORE = /^\d+[.、]\s*\*\*(.+?)\*\*\s*(.*)$/;
 const RE_TASK = /^(?:\*\*)?阶段任务(?:\*\*)?[：:]\s*(.*)$/;
 const RE_RANGE = /^(\d+)\s*[—\-–~至]\s*(\d+)$/;
 const RE_TABLE_LINE = /^\|.*\|$/;
 const RE_FIGURE = /^FIGURE::(.+?)\|\|(.*)$/;
-const UNIT_FIELD_KEYS = ['情节', '兑付', '钩子', '伏笔', '代价', '备注', '说明', '看点', '爽点', '痛点'];
+const UNIT_FIELD_KEYS = [
+  '情节', '爽点', '兑付', '钩子', '史锚', '伏笔', '代价',
+  '备注', '说明', '看点', '痛点', '名场面', '节奏', '情绪',
+];
 
 function norm(line) {
   return String(line || '')
@@ -34,6 +37,10 @@ function splitCells(line) {
     .replace(/\|$/, '')
     .split('|')
     .map((c) => c.trim());
+}
+
+function stripMd(s) {
+  return String(s || '').replace(/\*\*/g, '').replace(/`/g, '').trim();
 }
 
 /* ---------------- 通用 Markdown 块解析（段落 / 表格 / 引用 / 列表 / 图） ---------------- */
@@ -104,6 +111,95 @@ export function parseBlocks(rawLines) {
   return blocks;
 }
 
+/* ---------------- 从已解析的编/节中抽取专项作战台数据 ---------------- */
+function findSection(parts, test) {
+  for (const p of parts) {
+    for (const s of p.sections || []) {
+      if (test(s, p)) return s;
+    }
+  }
+  return null;
+}
+
+function firstTable(sec) {
+  if (!sec || !sec.blocks) return null;
+  return sec.blocks.find((b) => b.t === 'table') || null;
+}
+
+function extractLabeledTables(sec) {
+  if (!sec || !sec.blocks) return [];
+  const out = [];
+  let label = '';
+  for (const b of sec.blocks) {
+    if (b.t === 'p' && /^\*\*[^*]+\*\*[：:]?$/.test(b.v.trim())) {
+      label = stripMd(b.v).replace(/[：:]$/, '');
+      continue;
+    }
+    if (b.t === 'table') {
+      out.push({ label: label || '数据表', headers: b.headers, rows: b.rows });
+      label = '';
+    }
+  }
+  return out;
+}
+
+function extractDontWrites(sec) {
+  if (!sec || !sec.blocks) return { title: '', items: [], mode: 'rules' };
+  let armed = false;
+  let title = '';
+  let mode = 'rules';
+  for (const b of sec.blocks) {
+    if (b.t === 'p' && /科技攀爬法则/.test(b.v)) {
+      armed = true;
+      title = stripMd(b.v).replace(/[：:]$/, '');
+      mode = 'tech';
+      continue;
+    }
+    if (b.t === 'p' && /四个不能写/.test(b.v)) {
+      armed = true;
+      title = '四个绝对不能写（历史铁律）';
+      mode = 'ban';
+      continue;
+    }
+    if (armed && b.t === 'ul') return { title, items: b.items, mode };
+  }
+  return { title, items: [], mode };
+}
+
+function extractTimeNotes(sec) {
+  if (!sec || !sec.blocks) return [];
+  let armed = false;
+  for (const b of sec.blocks) {
+    if (b.t === 'p' && /时间处理/.test(b.v)) {
+      armed = true;
+      continue;
+    }
+    if (armed && b.t === 'ul') return b.items;
+  }
+  return [];
+}
+
+function extractMeta(parts) {
+  const meta = { positioning: '', subtitle: '', tagline: '', scale: '', version: '' };
+  const p1 = parts[0];
+  if (p1 && p1.preambleLines) {
+    for (const raw of p1.preambleLines) {
+      const q = raw.replace(/^>\s?/, '').trim();
+      const mp = q.match(/^定位[：:]\s*(.*)$/);
+      const ms = q.match(/^副标(?:参考)?[：:]\s*(.*)$/);
+      const mt = q.match(/^一句话[：:]\s*(.*)$/);
+      const mc = q.match(/^体量[：:]\s*(.*)$/);
+      if (mp) meta.positioning = mp[1].trim();
+      if (ms) meta.subtitle = ms[1].trim();
+      if (mt) meta.tagline = mt[1].trim();
+      if (mc) meta.scale = mc[1].trim();
+    }
+  }
+  if (/v7/i.test(meta.positioning) || /爆款/.test(meta.positioning)) meta.version = 'v7.0';
+  else if (parts.length) meta.version = 'v6.0';
+  return meta;
+}
+
 /* ---------------- 主解析 ---------------- */
 export function parseOutline(mdText) {
   const raw = String(mdText || '').replace(/\r\n/g, '\n').split('\n').map(norm);
@@ -113,10 +209,10 @@ export function parseOutline(mdText) {
   const groups30 = [];
   const chapters30 = [];
 
-  let part = null; // { no, noCn, title, kind: 'sections'|'volumes'|'chapters', sections: [] }
-  let sec = null; // 通用节 { title, _lines: [] }
-  let vol = null; // 当前卷
-  let subMode = ''; // 卷内子节：core / stageTable / ending / stage / other
+  let part = null;
+  let sec = null;
+  let vol = null;
+  let subMode = '';
   let stage = null;
   let unit = null;
   let ch = null;
@@ -141,7 +237,7 @@ export function parseOutline(mdText) {
         const noCn = m[1];
         const no = CN_NUM[noCn] || parts.length + 1;
         const kind = no === 4 ? 'volumes' : no === 5 ? 'chapters' : 'sections';
-        part = { no, noCn, title: m[2].trim(), kind, sections: [] };
+        part = { no, noCn, title: m[2].trim(), kind, sections: [], preambleLines: [] };
         parts.push(part);
         sec = null;
         vol = null;
@@ -171,6 +267,7 @@ export function parseOutline(mdText) {
             chapters: Number(mv[5]),
             space: '',
             oneLine: '',
+            power: '',
             core: [],
             coreIntro: '',
             stageTable: null,
@@ -272,6 +369,11 @@ export function parseOutline(mdText) {
           vol.oneLine = mo[1].trim();
           continue;
         }
+        const mp = q.match(/^争霸体量[：:]\s*(.*)$/);
+        if (mp) {
+          vol.power = mp[1].trim();
+          continue;
+        }
         continue;
       }
 
@@ -323,9 +425,12 @@ export function parseOutline(mdText) {
           continue;
         }
         const mf = t.match(RE_UNIT_FIELD);
-        if (mf && unit && UNIT_FIELD_KEYS.includes(mf[1])) {
-          unit.fields.push({ k: mf[1], v: mf[2].trim() });
-          continue;
+        if (mf && unit) {
+          const rawKey = mf[1].split(/[／/]/)[0].trim();
+          if (UNIT_FIELD_KEYS.includes(rawKey)) {
+            unit.fields.push({ k: rawKey, v: mf[2].trim() });
+            continue;
+          }
         }
         if (unit) {
           if (unit.fields.length) {
@@ -351,7 +456,8 @@ export function parseOutline(mdText) {
       if (ch) {
         const mf = t.match(RE_CH_FIELD);
         if (mf) {
-          ch.fields.push({ k: mf[1].trim(), v: mf[2].trim() });
+          const rawKey = mf[1].trim().split(/[／/]/)[0].trim();
+          ch.fields.push({ k: rawKey || mf[1].trim(), v: mf[2].trim() });
         } else if (ch.fields.length) {
           const lf = ch.fields[ch.fields.length - 1];
           lf.v = (lf.v ? lf.v + ' ' : '') + t;
@@ -361,11 +467,13 @@ export function parseOutline(mdText) {
         continue;
       }
       if (sec) sec._lines.push(t);
+      else part.preambleLines.push(t);
       continue;
     }
 
     // ---------- 通用编（1/2/3/6）----------
     if (sec) sec._lines.push(t);
+    else part.preambleLines.push(t);
   }
   finishSec();
 
@@ -394,7 +502,7 @@ export function parseOutline(mdText) {
         const rg = range.match(RE_RANGE);
         if (!rg) continue;
         groups30.push({
-          name: String(r[0] || '').replace(/\*\*/g, '').trim(),
+          name: stripMd(r[0] || ''),
           range,
           from: Number(rg[1]),
           to: Number(rg[2]),
@@ -408,9 +516,62 @@ export function parseOutline(mdText) {
   groups30.sort((a, b) => a.from - b.from);
   chapters30.sort((a, b) => a.no - b.no);
 
+  // ---------- 后处理：提取作战台专项结构（兼容 v6 / v7） ----------
+  const meta = extractMeta(parts);
+  const upgradeSec = findSection(parts, (s) => /争霸升级阶梯/.test(s.title));
+  const upgradeTable = firstTable(upgradeSec);
+  const engineSec = findSection(parts, (s) => /爆款四引擎/.test(s.title));
+  const engines = engineSec ? (engineSec.blocks.find((b) => b.t === 'ol') || { items: [] }).items : [];
+  const highlightSec = findSection(parts, (s) => /名场面/.test(s.title));
+  const highlightTable = firstTable(highlightSec);
+  const highlights = highlightTable
+    ? highlightTable.rows.map((r) => ({
+        code: stripMd(r[0]),
+        pos: stripMd(r[1]),
+        title: stripMd(r[2]),
+        visual: stripMd(r[3]),
+        quote: stripMd(r[4]),
+      }))
+    : [];
+
+  const foreshadowSec = findSection(parts, (s) => /跨卷伏笔/.test(s.title));
+  const foreshadowTable = firstTable(foreshadowSec);
+  const foreshadows = foreshadowTable
+    ? foreshadowTable.rows.map((r) => ({
+        code: stripMd(r[0]),
+        title: stripMd(r[1]),
+        plant: stripMd(r[2]),
+        echo: stripMd(r[3]),
+        payoff: stripMd(r[4]),
+      }))
+    : [];
+
+  const histTimelineSec = findSection(parts, (s) => /史实年表/.test(s.title));
+  const histTimeline = firstTable(histTimelineSec);
+  const rulePack = extractDontWrites(histTimelineSec);
+  const dontWrites = rulePack.items;
+  const ruleTitle = rulePack.title;
+  const ruleMode = rulePack.mode;
+  const timeNotes = extractTimeNotes(histTimelineSec);
+
+  const histPeopleSec = findSection(parts, (s) => /历史人物使用表/.test(s.title));
+  const histPeople = firstTable(histPeopleSec);
+
+  const hardSec = findSection(parts, (s) => /硬边界|技术攀爬|科技攀爬/.test(s.title));
+  const hardTables = extractLabeledTables(hardSec);
+
+  const bannedSec = findSection(parts, (s) => /禁用词/.test(s.title));
+  const bannedWords = firstTable(bannedSec);
+
+  const dataSec = findSection(parts, (s) => /数据核对表/.test(s.title));
+  const dataTables = extractLabeledTables(dataSec);
+
   // ---------- 统计 ----------
   let stageCount = 0;
   let unitCount = 0;
+  let coolUnits = 0;
+  let costUnits = 0;
+  let anchorUnits = 0;
   let tableCount = 0;
   let figureCount = 0;
   const countBlocks = (blocks) => {
@@ -421,7 +582,14 @@ export function parseOutline(mdText) {
   };
   for (const v of volumes) {
     stageCount += v.stages.length;
-    for (const s of v.stages) unitCount += s.units.length;
+    for (const s of v.stages) {
+      unitCount += s.units.length;
+      for (const u of s.units) {
+        if (u.fields.some((f) => f.k === '爽点')) coolUnits++;
+        if (u.fields.some((f) => f.k === '代价')) costUnits++;
+        if (u.fields.some((f) => f.k === '史锚')) anchorUnits++;
+      }
+    }
     if (v.stageTable) tableCount++;
     if (v.ending) tableCount++;
     for (const e of v.extra) countBlocks(e.blocks);
@@ -436,15 +604,41 @@ export function parseOutline(mdText) {
     volumes: volumes.length,
     stages: stageCount,
     units: unitCount,
+    coolUnits,
+    costUnits,
+    anchorUnits,
     chapters30: chapters30.length,
     groups30: groups30.length,
+    highlights: highlights.length,
+    foreshadows: foreshadows.length,
+    histPeople: histPeople ? histPeople.rows.length : 0,
     tables: tableCount,
     figures: figureCount,
     totalChapters: volumes.reduce((n, v) => n + (v.chapters || 0), 0),
     chars: String(mdText || '').replace(/\s/g, '').length,
   };
 
-  return { parts, volumes, groups30, chapters30, stats };
+  return {
+    meta,
+    engines,
+    upgradeTable,
+    parts,
+    volumes,
+    groups30,
+    chapters30,
+    highlights,
+    foreshadows,
+    histTimeline,
+    dontWrites,
+    ruleTitle,
+    ruleMode,
+    timeNotes,
+    histPeople,
+    hardTables,
+    bannedWords,
+    dataTables,
+    stats,
+  };
 }
 
 export default parseOutline;

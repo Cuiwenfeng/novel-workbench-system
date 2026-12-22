@@ -97,10 +97,10 @@ async function deleteChapter() {
 // 通用：把一组空字段交给 DeepSeek 按 JSON 补全（每个字段 15—90 字），返回成功补全的字段数
 async function fillFields(p, sc, filled, empty) {
   const system =
-    `你是网络小说《${p.title || '未命名'}》的设定助手，负责补全资料卡片的空缺字段。` +
+    `你是历史穿越争霸小说《${p.title || '未命名'}》的高级设定助手（风格：七月新番之严谨 × 榴弹怕水之冷幽默鲜活 × 贼道三痴之市井烟火）。` +
     `时代：${p.era || '晚明'}。` +
     (p.logline ? `梗概：${p.logline}` : '') +
-    '要求：内容具体、有画面、符合晚明（天启年间）背景与小说设定；不写空话套话；每个字段 15—90 字；与已有字段保持一致，不得矛盾；不编造与历史明显冲突的官职或年代。';
+    '要求：内容具体、有画面、有性格反差或生活气；严禁简历式空话套话；每个字段 25—110 字；与已有字段及本书设定严格一致（崔源为现代金融并购巨子，杀伐果断、外冷内护短，绝不懦弱；允许《晚明》式渐进科技攀爬）。';
   const filledTxt = filled.map(({ f, v }) => `- ${f.label}：${truncate(v, 300)}`).join('\n');
   const prompt =
     `卡片类型：${sc.title}\n` +
@@ -108,7 +108,7 @@ async function fillFields(p, sc, filled, empty) {
     `需要补全的字段（只输出这些字段）：\n` +
     empty.map((f) => `- ${f.k}（${f.label}${f.ph ? '，' + f.ph : ''}）`).join('\n') +
     `\n只返回一个 JSON 对象，key 为字段名，value 为补全后的字符串；不要输出已有字段，不要 markdown 代码块，不要解释。`;
-  const res = await api.post('/ai/chat', { system, prompt, json: true, temperature: 0.9, max_tokens: 1200 });
+  const res = await api.post('/ai/chat', { system, prompt, json: true, temperature: 0.55, max_tokens: 1400 });
   let raw = String(res.content || '').trim();
   raw = raw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
   let obj = null;
@@ -143,9 +143,9 @@ async function aiExpandSettingContent(p, curContent) {
   const tags = String(form.tags || '').trim();
   const source = String(form.source || '').trim();
   const system =
-    `你是长篇历史小说《${p.title || '未命名'}》的世界观设定撰稿人。` +
+    `你是长篇历史穿越争霸小说《${p.title || '未命名'}》的七月新番级世界观撰稿人。` +
     `时代背景：${p.era || '晚明（天启年间）'}。` +
-    '要求：内容硬核、具体、有画面感，能被后续章节直接调用；严格符合晚明（天启二年 1622 前后）史实与本书金融海商主线；不写空话套话；语言克制、去 AI 味；不编造与历史明显冲突的官职、年份、物价与制度。';
+    '要求：内容硬核、具体、算清利益链与成本，既能直接给正文提供画面和行话，也能服务于金融海商造富与《晚明》式渐进科技攀爬（精盐精糖/玻璃香皂/焦炭炼铁/早代燧发枪/卷六早代蒸汽机雏形）；杜绝空话套话与 AI 味，可带点市井烟火与冷幽默切口。';
   const prompt =
     `请为下面这条「世界观设定」撰写【设定内容】，硬性要求：正文不少于 500 个汉字（只多不少，务必写到 500 字以上再收尾）。\n` +
     `设定标题：${title || '（无标题，请自行拟定主题）'}\n` +
@@ -156,7 +156,7 @@ async function aiExpandSettingContent(p, curContent) {
       ? `已有内容（在其基础上扩充、细化、补足到 500 字以上，不得删除或推翻已有要点，不得与已有信息矛盾）：\n${curContent}\n`
       : '（当前内容为空，请依据标题与分类从零撰写）') +
     `\n输出要求：直接输出设定内容正文即可，不要标题、不要序号、不要 markdown、不要任何解释性文字。`;
-  const res = await api.post('/ai/chat', { system, prompt, json: false, temperature: 0.8, max_tokens: 2400 });
+  const res = await api.post('/ai/chat', { system, prompt, json: false, temperature: 0.5, max_tokens: 2600 });
   const text = String(res.content || '').trim();
   if (!text) throw new Error('AI 返回空内容');
   form.content = text;

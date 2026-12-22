@@ -759,7 +759,134 @@ a.tl-ch-title:hover{color:var(--cyan);text-decoration:underline}
 .ov-tabs-note{margin-left:auto;font-family:var(--font-mono);font-size:11px;color:var(--dim);white-space:nowrap;padding-right:4px}
 .ov-sec-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:22px 2px 10px}
 .ov-sec-head .sec-title{margin:0}
-#ov-vols,#ov-chs,#ov-parts,#ov-other,#ov-other.ov-sec-head{scroll-margin-top:66px}
+#ov-cockpit,#ov-vols,#ov-chs,#ov-drama,#ov-history,#ov-parts,#ov-other,#ov-other.ov-sec-head{scroll-margin-top:66px}
+
+/* ============ 大纲 v7 爆款争霸作战台新增样式 ============ */
+.ov-empty-acts{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:8px}
+.ov-empty-inline{padding:18px;border:1px dashed var(--line2);border-radius:12px;color:var(--muted);text-align:center;font-size:13px;background:rgba(5,9,18,.35)}
+.ov-hero-tagline{font-family:var(--font-serif);font-size:14px;color:#d6e7ff;line-height:1.75;margin:6px 0 4px;padding-left:10px;border-left:2px solid rgba(255,200,87,.55);max-width:780px}
+.ov-kpi-gold b{color:var(--gold)}
+.ov-kpi-pink b{color:#ff8fc4}
+.badge-pink{color:#ffc2e0;border-color:rgba(255,61,154,.45);background:rgba(255,61,154,.12)}
+
+/* 吸顶搜索 */
+.ov-search-wrap{margin-left:auto;display:flex;align-items:center;gap:6px;background:rgba(5,9,18,.78);border:1px solid var(--line2);border-radius:9px;padding:4px 9px;min-width:220px;max-width:300px;flex:1}
+.ov-search-ico{color:var(--cyan);font-size:13px;opacity:.85}
+.ov-search{border:none;background:none;color:var(--text);font-size:12.5px;outline:none;width:100%;min-width:0}
+.ov-search::placeholder{color:var(--dim)}
+.ov-search-count{font-family:var(--font-mono);font-size:10.5px;color:#04101a;background:var(--gold);border-radius:10px;padding:0 6px;font-weight:700}
+.ov-search-clear{border:none;background:none;color:var(--muted);cursor:pointer;font-size:11px;padding:0 2px}
+.ov-search-clear:hover{color:#fff}
+
+/* 爆款四引擎 */
+.ov-engines{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin-bottom:12px}
+.ov-engine-card{display:flex;gap:10px;align-items:flex-start;padding:11px 13px;border-radius:12px;border:1px solid rgba(255,200,87,.22);background:linear-gradient(135deg,rgba(255,200,87,.06),rgba(12,19,36,.92))}
+.ov-engine-no{font-family:var(--font-mono);font-size:11.5px;font-weight:800;color:var(--gold);border:1px solid rgba(255,200,87,.45);border-radius:6px;padding:1px 6px;flex-shrink:0;margin-top:2px}
+.ov-engine-text{font-size:12.5px;color:#c9d9f1;line-height:1.7}
+.ov-engine-text strong{color:#fff}
+
+/* 总览沙盘：男女主锁死卡 + 写作进度 */
+.ov-cockpit-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px;margin-bottom:12px}
+.ov-lead-card,.ov-progress-card{padding:13px 15px;display:flex;flex-direction:column;gap:7px}
+.ov-lead-card.lead-male{border-color:rgba(62,230,255,.34);background:linear-gradient(160deg,rgba(16,32,58,.9),rgba(10,16,30,.95))}
+.ov-lead-card.lead-female{border-color:rgba(255,61,154,.3);background:linear-gradient(160deg,rgba(42,16,44,.82),rgba(10,16,30,.95))}
+.ov-lead-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ov-lead-badge{font-size:10.5px;font-family:var(--font-mono);padding:1px 7px;border-radius:6px;border:1px solid rgba(62,230,255,.45);color:var(--cyan);background:rgba(62,230,255,.1)}
+.lead-female .ov-lead-badge{border-color:rgba(255,61,154,.45);color:#ff9fcc;background:rgba(255,61,154,.12)}
+.ov-lead-badge.badge-prog{border-color:rgba(61,255,168,.4);color:var(--green);background:rgba(61,255,168,.08)}
+.ov-lead-name{font-family:var(--font-serif);font-size:18px;font-weight:800;color:#fff}
+.ov-lead-age{font-family:var(--font-mono);font-size:11.5px;color:var(--gold)}
+.ov-lead-link{margin-left:auto;font-size:12px;color:var(--cyan);text-decoration:none;white-space:nowrap}
+.ov-lead-link:hover{text-decoration:underline}
+.ov-lead-role{font-size:12px;color:var(--muted)}
+.ov-lead-tags{display:flex;flex-wrap:wrap;gap:5px}
+.ov-lead-desc{font-size:12.5px;color:#d6e6ff;line-height:1.7;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.ov-lead-note{font-size:11.5px;color:var(--dim);line-height:1.65;margin-top:auto}
+.ov-prog-nums{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:2px 0}
+.ov-prog-nums div{background:rgba(5,9,18,.5);border:1px solid var(--line);border-radius:9px;padding:7px 6px;text-align:center}
+.ov-prog-nums b{display:block;font-family:var(--font-mono);font-size:16px;color:var(--green)}
+.ov-prog-nums small{font-size:10.5px;color:var(--muted)}
+.ov-prog-bar-wrap{margin-top:2px}
+.ov-prog-label{display:flex;justify-content:space-between;font-size:11.5px;color:var(--muted);font-family:var(--font-mono);margin-bottom:4px}
+.ov-prog-bar{height:8px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden;border:1px solid var(--line)}
+.ov-prog-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--cyan),var(--green));transition:width .3s}
+
+/* 六卷争霸进阶条 Roadmap */
+.ov-roadmap{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin-bottom:6px}
+.ov-road-step{min-width:165px;display:flex;flex-direction:column;gap:4px;text-align:left;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:linear-gradient(180deg,rgba(16,26,46,.9),rgba(9,14,26,.95));color:inherit;cursor:pointer;font-family:inherit;transition:all .16s}
+.ov-road-step:hover{border-color:rgba(62,230,255,.45);transform:translateY(-2px)}
+.ov-road-step.active{border-color:var(--gold);background:linear-gradient(180deg,rgba(56,42,14,.55),rgba(11,17,32,.95));box-shadow:0 0 18px rgba(255,200,87,.14)}
+.ov-road-top{display:flex;align-items:center;gap:5px;font-family:var(--font-mono);font-size:10.5px}
+.ov-road-badge{color:var(--cyan);font-weight:700}
+.ov-road-years{color:var(--muted)}
+.ov-road-ch{margin-left:auto;color:var(--gold)}
+.ov-road-title{font-family:var(--font-serif);font-size:15px;font-weight:800;color:#fff}
+.ov-road-power{font-size:11.5px;color:#b8cdea;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ov-road-weapon{font-size:10.5px;color:var(--green);margin-top:auto;padding-top:4px;border-top:1px dashed var(--line);display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+
+/* 筛选胶囊 & 卷卡补充 */
+.ov-filter-pills{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
+.ov-pill{border:1px solid var(--line2);background:rgba(5,9,18,.5);color:var(--muted);font-size:11.5px;padding:3px 10px;border-radius:99px;cursor:pointer;font-family:inherit;transition:all .14s;white-space:nowrap}
+.ov-pill:hover{color:#fff;border-color:var(--cyan)}
+.ov-pill.active{color:#04101a;font-weight:700;background:linear-gradient(135deg,var(--cyan),#7d8cff);border-color:transparent}
+.ov-stage-tools{margin-left:auto;display:inline-flex;gap:6px}
+.ov-mini-btn{border:1px solid var(--line2);background:rgba(62,230,255,.06);color:var(--cyan);font-size:11px;padding:2px 9px;border-radius:6px;cursor:pointer;font-family:inherit}
+.ov-mini-btn:hover{background:rgba(62,230,255,.16)}
+.ov-vol-meta{display:flex;flex-direction:column;gap:3px;margin-top:2px}
+.ov-power-tag{font-size:11.5px;color:var(--gold);line-height:1.5}
+.ov-uflag{font-size:10px;padding:0 6px;border-radius:4px;font-family:var(--font-mono);border:1px solid}
+.flag-cool{color:var(--gold);border-color:rgba(255,200,87,.45);background:rgba(255,200,87,.1)}
+.flag-cost{color:var(--red);border-color:rgba(255,92,122,.45);background:rgba(255,92,122,.1)}
+.flag-hist{color:#7ee8fa;border-color:rgba(62,230,255,.35);background:rgba(62,230,255,.08)}
+.f-hist .ov-flabel{color:#7ee8fa;border-color:rgba(62,230,255,.4);background:rgba(62,230,255,.08)}
+.ov-ftext strong,.ov-core-text strong,.ov-ending-v strong{color:#fff}
+
+/* 30章卡片升级 */
+.ov-ch-top{display:flex;align-items:center;justify-content:space-between;width:100%;gap:4px}
+.ov-gold-tag{font-size:9.5px;font-family:var(--font-mono);color:#04101a;background:var(--gold);padding:0 5px;border-radius:4px;font-weight:800}
+.ov-ch-card.gold{border-color:rgba(255,200,87,.45);background:linear-gradient(180deg,rgba(54,40,14,.55),rgba(11,17,32,.95))}
+.ov-ch-card.written{border-bottom:2px solid var(--green)}
+.ov-ch-dots{display:flex;gap:4px;margin:2px 0}
+.ov-ch-dots i{font-style:normal;font-size:9.5px;padding:0 4px;border-radius:4px;line-height:1.45;font-family:var(--font-mono)}
+.dot-cool{color:var(--gold);background:rgba(255,200,87,.14)}
+.dot-warm{color:var(--green);background:rgba(61,255,168,.12)}
+.dot-pain{color:var(--red);background:rgba(255,92,122,.14)}
+.dot-hist{color:var(--cyan);background:rgba(62,230,255,.12)}
+
+/* 名场面 & 伏笔 */
+.ov-highlight-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:10px;margin-bottom:14px}
+.ov-hl-card{border:1px solid rgba(255,61,154,.24);border-radius:12px;padding:11px 13px;background:linear-gradient(160deg,rgba(36,15,38,.78),rgba(10,16,30,.95));display:flex;flex-direction:column;gap:6px}
+.ov-hl-head{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.ov-hl-code{font-family:var(--font-mono);font-size:10.5px;font-weight:800;color:#04101a;background:linear-gradient(135deg,#ff8fc4,#ffc857);border-radius:5px;padding:1px 6px}
+.ov-hl-title{font-family:var(--font-serif);font-size:14.5px;font-weight:800;color:#fff}
+.ov-hl-pos{margin-left:auto;font-size:11px;color:var(--muted);font-family:var(--font-mono)}
+.ov-hl-visual{font-size:12.5px;color:#c9d9f1;line-height:1.65}
+.ov-hl-quote{margin-top:auto;font-family:var(--font-serif);font-size:12.5px;color:var(--gold);padding:5px 9px;border-left:2px solid var(--gold);background:rgba(255,200,87,.07);border-radius:0 6px 6px 0}
+.ov-fs-wrap{padding:14px 16px}
+.ov-fs-code{font-family:var(--font-mono);font-size:11.5px;color:var(--violet);background:rgba(167,139,250,.12);padding:1px 6px;border-radius:5px}
+
+/* 历史红线 */
+.ov-hist-panel{padding:14px 16px}
+.ov-warn-box{border:1px solid rgba(255,92,122,.4);background:rgba(255,92,122,.07);border-radius:10px;padding:10px 14px;margin-bottom:12px}
+.ov-warn-title{font-size:13px;font-weight:800;color:#ff8ea3;margin-bottom:6px;letter-spacing:.04em}
+.ov-warn-box ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:#ffd8df;line-height:1.65}
+.ov-tech-box{border:1px solid rgba(255,200,87,.42);background:linear-gradient(135deg,rgba(255,200,87,.09),rgba(62,230,255,.06));border-radius:10px;padding:11px 14px;margin-bottom:12px}
+.ov-tech-title{font-size:13px;font-weight:800;color:var(--gold);margin-bottom:6px;letter-spacing:.03em}
+.ov-tech-box ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:12.5px;color:#eaf3ff;line-height:1.7}
+.ov-tech-box strong{color:var(--gold)}
+.ov-people-table td.ov-td-ban,.ov-td-ban{color:#ff9bad !important;background:rgba(255,92,122,.05)}
+.ov-td-ok{color:#8effc8 !important;background:rgba(61,255,168,.04)}
+.ov-hard-block{margin-bottom:14px}
+.ov-hard-block:last-child{margin-bottom:0}
+.ov-data-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px}
+.ov-data-card{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:rgba(5,9,18,.35)}
+.ov-data-title{font-size:13px;font-weight:700;color:var(--cyan);margin-bottom:8px;font-family:var(--font-serif)}
+
+@media (max-width: 900px){
+  .ov-search-wrap{max-width:none;min-width:100%;margin-left:0}
+  .ov-filter-pills{margin-left:0}
+  .ov-prog-nums{grid-template-columns:repeat(2,1fr)}
+}
 
 /* 卷卡 */
 .ov-vol-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px}

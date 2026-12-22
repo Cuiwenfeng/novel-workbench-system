@@ -367,6 +367,7 @@ export function buildWriteContext(project, data, { chapterId = '', extraText = '
   const settings = data.settings || [];
   const timeline = data.timeline || [];
   const foreshadow = data.foreshadow || [];
+  const library = data.library || [];
   const memory = data.memory || [];
   const idx = chapters.findIndex((x) => x.id === chapterId);
   const ch = idx >= 0 ? chapters[idx] : null;
@@ -413,31 +414,90 @@ export function buildWriteContext(project, data, { chapterId = '', extraText = '
     out.push('（这是全书第一章，无上一章）');
   }
 
-  /* 出场人物卡 */
-  const cast = [];
+  /* 出场人物卡（按本章【本章人物】标签 + 摘要/正文/上章衔接 + firstChapter 登场章次智能调度） */
+  const curTitle = ch ? String(ch.title || '') : '';
+  const curSum = ch ? String(ch.summary || '') : '';
+  const chNoM = curTitle.match(/^第\s*(\d+)\s*章/);
+  const curChNo = chNoM ? Number(chNoM[1]) : idx >= 0 ? idx + 1 : 0;
+  // 检测本章摘要里显式标注的【本章人物：A、B、C】
+  const explicitTagM = curSum.match(/【本章人物[：:]([^】]+)】/);
+  const explicitNames = explicitTagM
+    ? explicitTagM[1]
+        .split(/[、,，/；;\s]+/)
+        .map((s) => s.replace(/（[^）]*）|\([^)]*\)/g, '').trim())
+        .filter(Boolean)
+    : [];
+  const parseFirstChNo = (fc) => {
+    const s = String(fc || '');
+    if (/不可出场|卷[二三四五六]/.test(s) && !/^第\s*\d+\s*章/.test(s)) return { v1No: null, blocked: /不可出场/.test(s), laterVol: /卷[二三四五六]/.test(s), mentionOnly: /被提及|仅提及|襁褓/.test(s) };
+    const m = s.match(/第\s*(\d+)\s*章/);
+    return { v1No: m ? Number(m[1]) : null, blocked: /不可出场/.test(s), laterVol: false, mentionOnly: /被提及|仅提及|襁褓/.test(s) };
+  };
+
+  const castScored = [];
+  const holdBack = [];
   for (const c of characters) {
-    const names = [c.name, c.alias].filter(Boolean);
-    if (names.some((n) => hay.includes(String(n).trim()))) cast.push(c);
-    else if (String(c.role || '').includes('主角')) cast.push(c);
+    const names = [c.name, c.alias].map((n) => String(n || '').trim()).filter(Boolean);
+    const isMain = /主角/.test(String(c.role || ''));
+    const inExplicit = explicitNames.some((en) => names.some((n) => n === en || n.includes(en) || en.includes(n)));
+    const inCur = names.some((n) => curTitle.includes(n) || curSum.includes(n) || String(extraText || '').includes(n));
+    const inPrev = names.some((n) => prevTail.includes(n));
+    const meta = parseFirstChNo(c.firstChapter);
+    const isDebut = curChNo > 0 && meta.v1No === curChNo;
+    const isSoon = curChNo > 0 && meta.v1No && curChNo < meta.v1No && curChNo <= 30;
+
+    if (meta.blocked) {
+      if (inCur || inExplicit) holdBack.push(`${c.name}（史实铁律：不可正面出场，仅可提及）`);
+      continue;
+    }
+    if (curChNo > 0 && curChNo <= 30 && meta.laterVol && !inExplicit) {
+      if (inCur) holdBack.push(`${c.name}（首次登场在${c.firstChapter}，本章仅可远景提及，不得提前现身）`);
+      continue;
+    }
+    if (isSoon && !inExplicit && !inCur && !inPrev) {
+      continue;
+    }
+
+    let score = 0;
+    if (isMain) score += 100;
+    if (inExplicit) score += 60;
+    if (isDebut) score += 50;
+    if (inCur) score += 30;
+    if (inPrev) score += 10;
+    if (score > 0) {
+      castScored.push({ c, score, debut: isDebut, mentionOnly: meta.mentionOnly && curChNo <= (meta.v1No || 999) });
+    }
   }
-  out.push('', '## 本章出场人物卡（口吻、年龄、身份、关系必须对得上）');
+  castScored.sort((a, b) => b.score - a.score);
+  const cast = castScored.slice(0, 12);
+
+  out.push('', '## 本章出场人物卡（按本章细纲与登场章次自动调度，口吻/年龄/身份/关系必须严格对齐）');
+  if (explicitNames.length) {
+    out.push(`- 细纲指定本章人物：${explicitNames.join('、')}`);
+  }
   if (cast.length) {
-    for (const x of cast.slice(0, 8)) {
-      out.push(`### ${x.name}${x.alias ? '（' + x.alias + '）' : ''}［${x.role || '身份待定'}${x.age ? ' · ' + x.age + ' 岁' : ''} · ${x.status || '在场'}］`);
+    for (const { c: x, debut, mentionOnly } of cast) {
+      const flag = mentionOnly ? ' · 仅可提及' : debut ? ' · 本章首次登场' : '';
+      out.push(`### ${x.name}${x.alias ? '（' + x.alias + '）' : ''}［${x.role || '身份待定'}${x.age ? ' · ' + x.age + ' 岁' : ''} · ${x.status || '在场'}${flag}］`);
       if (x.camp) out.push(`- 阵营：${x.camp}`);
       if (x.appearance) out.push(`- 外貌：${String(x.appearance).replace(/\n/g, ' ')}`);
       if (x.personality) out.push(`- 性格：${String(x.personality).replace(/\n/g, ' ')}`);
       if (x.relations) out.push(`- 关系：${String(x.relations).replace(/\n/g, '；')}`);
+      if (x.firstChapter) out.push(`- 登场节点：${x.firstChapter}`);
       if (x.tags) out.push(`- 标签：${x.tags}`);
       if (x.notes) out.push(`- 备注：${String(x.notes).replace(/\n/g, ' ')}`);
     }
-    out.push('（细纲里点名的次要角色如未建档，可按细纲写，但不得给他们编造重要背景或改变身份。）');
+    if (holdBack.length) {
+      out.push('', '**出场禁令（严格执行）**：');
+      for (const h of holdBack) out.push(`- ${h}`);
+    }
+    out.push('（细纲里点名的次要角色如未建档，可按细纲写，但不得给他们编造重要背景或改变身份；未到登场章次的人物绝不可提前强行出场。）');
   } else {
     out.push('（本章无已建档出场人物；按细纲写，不得新造重要人物。）');
   }
 
   /* 相关设定 */
-  const hayGrams = bigrams(hay + ' ' + cast.map((x) => (x.name || '') + (x.role || '')).join(' '));
+  const hayGrams = bigrams(hay + ' ' + cast.map(({ c: x }) => (x.name || '') + (x.role || '')).join(' '));
   const CORE_SETTING = /借贷|货币|物价|数据核对|行话|市井|丧葬|语言基准|称谓/;
   const scored = settings.map((s) => {
     let score = 0;
@@ -456,6 +516,36 @@ export function buildWriteContext(project, data, { chapterId = '', extraText = '
     }
   }
 
+  /* 相关资料库考据（自动排除超长总纲全文，只按相关性联想考据卡，避免 7 万字稀释提示词） */
+  const libCandidates = library.filter((l) => l.category !== '大纲' && (l.excerpt || '').length <= 8000);
+  const libScored = libCandidates
+    .map((l) => {
+      let score = 0;
+      const title = String(l.title || '');
+      const tags = String(l.tags || '');
+      for (const g of bigrams(title)) if (hayGrams.has(g)) score += 1.2;
+      for (const t of tags.split(/[,，、\s]+/).map((x) => x.trim()).filter((x) => x.length >= 2)) {
+        if (hay.includes(t)) score += 3;
+      }
+      if (hay.includes(title.slice(0, 4))) score += 2;
+      // 提前给首卷通用考据温和加权
+      if (curChNo > 0 && curChNo <= 18 && /松江府|功名司法/.test(title)) score += 2;
+      if (curChNo >= 18 && curChNo <= 30 && /福船|海禁|月港|朱印船|长崎/.test(title + tags)) score += 1.5;
+      return { l, score };
+    })
+    .filter((x) => x.score >= 2)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+  if (libScored.length) {
+    out.push('', '## 相关历史考据（从「资料库」自动联想，仅摘最相关 3 条，严禁违背）');
+    for (const { l } of libScored) {
+      const ex = String(l.excerpt || '').replace(/\n+/g, ' ').trim();
+      out.push(`### [${l.category || '资料'}] ${l.title}${l.source ? '（' + l.source + '）' : ''}`);
+      out.push(ex.length > 460 ? ex.slice(0, 460) + '…（节选）' : ex);
+      if (l.note) out.push(`- 提示：${String(l.note).replace(/\n/g, ' ').slice(0, 140)}`);
+    }
+  }
+
   /* 相关伏笔 */
   const idxOf = new Map(chapters.map((c, i) => [c.id, i]));
   const fsHit = (foreshadow || []).filter((f) => {
@@ -470,20 +560,46 @@ export function buildWriteContext(project, data, { chapterId = '', extraText = '
     }
   }
 
-  /* 时间线：上一章故事事件 + 1621—1623 史实锚点 */
+  /* 时间线：上一章故事事件 + 动态年份匹配的史实锚点 */
   const storyPrev = timeline.filter((x) => ['正文', '摘要'].includes(x.source) && x.chapterId && prevCh && x.chapterId === prevCh.id);
-  const hist = timeline.filter((x) => !['正文', '摘要'].includes(x.source) && /162[0-3]|天启[一二三]年/.test(String(x.date || '') + String(x.title || '')));
+  const yearHits = [...new Set([...hay.matchAll(/(16[2-6]\d)/g)].map((m) => Number(m[1])))];
+  const refYears = yearHits.length
+    ? yearHits
+    : curChNo > 0 && curChNo <= 30
+    ? [1621, 1622, 1623, 1624]
+    : [1621, 1622, 1623, 1624, 1625];
+  const hist = timeline.filter((x) => {
+    if (['正文', '摘要'].includes(x.source)) return false;
+    const txt = String(x.date || '') + String(x.title || '');
+    const yrs = [...txt.matchAll(/(16[2-6]\d)/g)].map((m) => Number(m[1]));
+    return yrs.some((y) => refYears.some((ry) => Math.abs(y - ry) <= 1));
+  });
   if (storyPrev.length || hist.length) {
     out.push('', '## 时间线锚点（史实是硬边界；故事线是上一章已发生的事）');
     for (const x of hist.slice(0, 6)) out.push(`- [史实 ${x.date || ''}] ${x.title}${x.content ? '：' + String(x.content).replace(/\n/g, ' ').slice(0, 140) : ''}`);
     for (const x of storyPrev.slice(0, 8)) out.push(`- [上一章已发生 ${x.date || ''}${x.place ? ' · ' + x.place : ''}] ${x.title}${x.content ? '：' + String(x.content).replace(/\n/g, ' ').slice(0, 120) : ''}`);
   }
 
-  /* 状态记忆 */
-  const stateMem = memory.filter((m) => m.type === '角色状态' && (hay.includes('崔源') ? String(m.title || '').includes('崔源') || /崔源/.test(String(m.content || '')) : cast.some((c) => String(m.title || '').includes(c.name))));
-  if (stateMem.length) {
-    out.push('', '## 当前状态记忆（人物状态以此为准；如与上一章结尾原文冲突，以上一章结尾原文为准）');
-    for (const m of stateMem.slice(0, 2)) out.push(`- ${m.title}：${String(m.content || '').replace(/\s+/g, ' ').slice(0, 450)}`);
+  /* 状态记忆 + 剧情决策/硬事实记忆 */
+  const stateMem = memory.filter((m) => m.type === '角色状态' && (hay.includes('崔源') ? String(m.title || '').includes('崔源') || /崔源/.test(String(m.content || '')) : cast.some(({ c }) => String(m.title || '').includes(c.name))));
+  const ruleMem = memory.filter((m) => m.type === '剧情决策' || (m.type === '章节摘要' && /硬事实|清单/.test(String(m.title || ''))));
+  const pickedRules = ruleMem
+    .map((m) => {
+      let score = 0;
+      const mt = String(m.title || '') + ' ' + String(m.content || '');
+      if (/硬事实|清单/.test(String(m.title || ''))) score += 4;
+      if (curChNo > 0 && curChNo <= 30 && /卷一|前30章/.test(String(m.title || ''))) score += 3;
+      for (const { c } of cast) if (c.name && mt.includes(c.name)) score += 1.5;
+      if (/核心台词|历史人物|李素商/.test(String(m.title || ''))) score += 1;
+      return { m, score };
+    })
+    .filter((x) => x.score >= 1.5)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+  if (stateMem.length || pickedRules.length) {
+    out.push('', '## 当前状态与剧情决策记忆（人物状态与硬事实以此为准；如与上一章结尾原文冲突，以上一章结尾原文为准）');
+    for (const m of stateMem.slice(0, 4)) out.push(`- [${m.type}] ${m.title}：${String(m.content || '').replace(/\s+/g, ' ').slice(0, 450)}`);
+    for (const { m } of pickedRules) out.push(`- [${m.type}] ${m.title}：${String(m.content || '').replace(/\s+/g, ' ').slice(0, 450)}`);
   }
 
   /* 硬数字与动态算术核对（不写死利率，完全按当前章节与记忆原文由代码计算） */

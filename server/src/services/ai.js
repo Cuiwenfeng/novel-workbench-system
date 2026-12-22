@@ -40,11 +40,17 @@ export async function chat({ messages, temperature = 0.75, maxTokens = 2048, jso
 
   const chosenModel = model || c.model;
   const isReasoner = /reasoner|r1/i.test(chosenModel);
+  const isV4 = /deepseek-(flash|v4)/i.test(chosenModel);
+  // V4 系列（flash / v4-pro）默认开启思考模式，reasoning_tokens 会占用 max_tokens 配额，
+  // 留出翻倍上限避免长章或 JSON 在思考阶段耗尽额度被截断（按实际输出计费，不增加额外费用）。
+  const effectiveMaxTokens = isV4
+    ? Math.min(32768, Math.max(2048, Math.round(maxTokens * 2)))
+    : Math.min(8192, Math.max(16, Math.round(maxTokens)));
 
   const payload = {
     model: chosenModel,
     messages,
-    max_tokens: Math.min(8192, Math.max(16, Math.round(maxTokens))),
+    max_tokens: effectiveMaxTokens,
     stream: false,
   };
   if (!isReasoner) {
