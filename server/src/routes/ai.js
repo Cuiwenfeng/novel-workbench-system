@@ -368,6 +368,7 @@ aiProjectRouter.post(
       let text = String(rawText || '').trim();
       const lintBefore = runDeterministicLint(text);
       let aiFlavor = text ? detectAiFlavor(text, styleProfile) : null;
+      let repaired = false;
       if (!autoReview || !text) {
         return { content: text, lint: lintBefore, review: null, repaired: false, aiFlavor };
       }
@@ -409,7 +410,6 @@ aiProjectRouter.post(
       }
       const lintBeforeReview = runDeterministicLint(text);
       let review = null;
-      let repaired = false;
       try {
         review = await reviewChapterDraft({ project: p.toJSON(), ch, writeContext: writeCtxForReview, plan: writingPlan, draft: text, lintReport: lintBeforeReview });
         if (review.usage) {

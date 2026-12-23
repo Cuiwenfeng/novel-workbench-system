@@ -5,9 +5,9 @@ import { HttpError } from '../utils.js';
 function cfg() {
   return {
     key: process.env.DEEPSEEK_API_KEY || '',
-    model: process.env.DEEPSEEK_MODEL || 'deepseek-chat',
-    planModel: process.env.DEEPSEEK_PLAN_MODEL || process.env.DEEPSEEK_MODEL || 'deepseek-chat',
-    reviewModel: process.env.DEEPSEEK_REVIEW_MODEL || process.env.DEEPSEEK_MODEL || 'deepseek-chat',
+    model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
+    planModel: process.env.DEEPSEEK_PLAN_MODEL || process.env.DEEPSEEK_MODEL || 'deepseek-flash',
+    reviewModel: process.env.DEEPSEEK_REVIEW_MODEL || process.env.DEEPSEEK_MODEL || 'deepseek-flash',
     base: (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, ''),
   };
 }
