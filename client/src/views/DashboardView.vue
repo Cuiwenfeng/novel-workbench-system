@@ -30,8 +30,8 @@ const recentMemory = computed(() =>
     .slice(0, 3)
 );
 
-const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-done' }[s] || 'st-draft');
-const statusBadge = (s) => ({ 草稿: 'badge-dim', 修订: 'badge-gold', 定稿: 'badge-green' }[s] || 'badge-dim');
+const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-done' }[s] || 'st-draft');
+const statusBadge = (s) => ({ 大纲: 'badge-violet', 草稿: 'badge-dim', 修订: 'badge-gold', 定稿: 'badge-green' }[s] || 'badge-dim');
 
 function openChapter(id) {
   store.activeChapterId = id;

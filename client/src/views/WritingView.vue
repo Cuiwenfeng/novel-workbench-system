@@ -205,7 +205,7 @@ const codexForeshadows = computed(() => {
       const pIdx = idxOf.has(f.plantedChapter) ? idxOf.get(f.plantedChapter) : -99;
       const rIdx = idxOf.has(f.payoffChapter) ? idxOf.get(f.payoffChapter) : -99;
       const isRelated = idx >= 0 && ((pIdx >= idx - 1 && pIdx <= idx + 1) || (rIdx >= idx - 1 && rIdx <= idx + 2));
-      return { ...f, isRelated, plantedTitle: chapterTitleOf(f.plantedChapter), payoffTitle: chapterTitleOf(f.payoffChapter) };
+      return { ...f, isRelated, plantedTitle: chapterTitleOf(f.plantedChapter) || f.plantedLabel || '', payoffTitle: chapterTitleOf(f.payoffChapter) || f.payoffLabel || '' };
     })
     .filter((f) => !q || (f.title + ' ' + f.content + ' ' + (f.notes || '')).toLowerCase().includes(q))
     .sort((a, b) => (b.isRelated ? 1 : 0) - (a.isRelated ? 1 : 0) || (a.status === '未回收' ? -1 : 1));
@@ -1086,7 +1086,7 @@ onBeforeRouteLeave(async () => {
   await flushNow();
 });
 
-const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-done' }[s] || 'st-draft');
+const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-done' }[s] || 'st-draft');
 </script>
 
 <template>
@@ -1135,7 +1135,7 @@ const dotClass = (s) => ({ 草稿: 'st-draft', 修订: 'st-revise', 定稿: 'st-
             @input="onTitleInput"
           />
           <select class="editor-select" :value="ch.status" title="写作状态" @change="onStatusChange">
-            <option v-for="s in ['草稿', '修订', '定稿']" :key="s" :value="s">{{ s }}</option>
+            <option v-for="s in ['大纲', '草稿', '修订', '定稿']" :key="s" :value="s">{{ s }}</option>
           </select>
           <button v-if="canUndo" class="btn btn-sm btn-undo" title="撤回上一次 AI 对正文或摘要的修改" @click="undoLastAiEdit">
             ↶ 撤回

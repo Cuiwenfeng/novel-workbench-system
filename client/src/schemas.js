@@ -54,6 +54,8 @@ export const SCHEMAS = {
       { k: 'status', label: '状态', type: 'select', options: ['未回收', '已回收', '弃用'], half: true },
       { k: 'plantedChapter', label: '埋设章节', type: 'select', options: 'chapters', half: true },
       { k: 'payoffChapter', label: '回收章节', type: 'select', options: 'chapters', half: true },
+      { k: 'plantedLabel', label: '埋设章节（规划文本）', type: 'text', half: true, ph: '未建章节时填，如：卷一·第1章 遗物' },
+      { k: 'payoffLabel', label: '回收章节（规划文本）', type: 'text', half: true, ph: '如：卷四·第118章 钱默倒柜台' },
       { k: 'content', label: '伏笔内容', type: 'textarea', rows: 3 },
       { k: 'notes', label: '备注 / 回收计划', type: 'textarea', rows: 2 },
     ],
@@ -90,7 +92,7 @@ export const SCHEMAS = {
     defaults: { status: '草稿' },
     fields: [
       { k: 'title', label: '章节标题', type: 'text', req: true, ph: '如：第四章 银潮暗涌' },
-      { k: 'status', label: '写作状态', type: 'select', options: ['草稿', '修订', '定稿'], half: true },
+      { k: 'status', label: '写作状态', type: 'select', options: ['大纲', '草稿', '修订', '定稿'], half: true },
       { k: 'summary', label: '本章摘要（会进入上下文包）', type: 'textarea', rows: 5, ph: '一句话概括本章发生了什么、留下了什么钩子…' },
     ],
   },

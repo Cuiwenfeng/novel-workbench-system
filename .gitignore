@@ -25,3 +25,6 @@ Thumbs.db
 # 临时文件
 *.tmp
 *.swp
+
+# 本地项目记忆
+.workbuddy/

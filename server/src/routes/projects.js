@@ -14,7 +14,7 @@ const pickEnum = (v, list, fb) => (list.includes(v) ? v : fb);
 const SETTING_CATS = ['地理', '金融', '海商', '朝廷', '风俗', '器物', '其他'];
 const LIB_CATS = ['大纲', '设定', '素材', '史实·海战', '史实·人物', '史实·制度', '史实·金融', '考据·勋贵', '其他'];
 const MEM_TYPES = ['章节摘要', '世界状态', '角色状态', '剧情决策', '写作约定'];
-const CHAPTER_STATUS = ['草稿', '修订', '定稿'];
+const CHAPTER_STATUS = ['大纲', '草稿', '修订', '定稿'];
 const CHAR_STATUS = ['在场', '离场', '死亡'];
 const FS_STATUS = ['未回收', '已回收', '弃用'];
 

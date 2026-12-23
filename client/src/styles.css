@@ -153,6 +153,7 @@ code{font-family:var(--font-mono);color:var(--cyan)}
 .dch-title{font-size:14px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dch-wc{font-family:var(--font-mono);font-size:11.5px;color:var(--muted);white-space:nowrap}
 .st-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;display:inline-block}
+.st-outline{background:var(--violet);opacity:.75}
 .st-draft{background:#5b6b8a}
 .st-revise{background:var(--gold);box-shadow:0 0 7px var(--gold)}
 .st-done{background:var(--green);box-shadow:0 0 7px var(--green)}

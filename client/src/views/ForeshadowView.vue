@@ -42,9 +42,9 @@ const chTitle = (id) => (store.chapters.find((c) => c.id === id) || {}).title ||
         <h3 class="card-title">{{ x.title || '未命名伏笔' }}</h3>
         <p class="card-desc">{{ x.content }}</p>
         <div class="fs-path">
-          <span>埋设：<b>{{ chTitle(x.plantedChapter) || '未关联' }}</b></span>
+          <span>埋设：<b>{{ chTitle(x.plantedChapter) || x.plantedLabel || '未关联' }}</b></span>
           <span>→</span>
-          <span>回收：<b>{{ chTitle(x.payoffChapter) || '待定' }}</b></span>
+          <span>回收：<b>{{ chTitle(x.payoffChapter) || x.payoffLabel || '待定' }}</b></span>
         </div>
         <div v-if="x.notes" class="card-src">备注：{{ x.notes }}</div>
         <div class="card-actions">

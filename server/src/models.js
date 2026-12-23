@@ -68,7 +68,7 @@ const chapterSchema = new Schema(
   {
     projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
     title: { type: String, required: [true, '章节标题不能为空'], trim: true },
-    status: { type: String, enum: ['草稿', '修订', '定稿'], default: '草稿' },
+    status: { type: String, enum: ['大纲', '草稿', '修订', '定稿'], default: '草稿' },
     order: { type: Number, default: 0 },
     content: { type: String, default: '' },
     summary: { type: String, default: '' },
@@ -142,6 +142,8 @@ const foreshadowSchema = new Schema(
     status: { type: String, enum: ['未回收', '已回收', '弃用'], default: '未回收' },
     plantedChapter: { type: String, default: '' },
     payoffChapter: { type: String, default: '' },
+    plantedLabel: { type: String, default: '' },
+    payoffLabel: { type: String, default: '' },
     content: { type: String, default: '' },
     notes: { type: String, default: '' },
   },

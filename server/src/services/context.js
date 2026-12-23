@@ -201,9 +201,10 @@ export function buildContextText(project, data, { chapterId = '', mods = DEFAULT
       if (openFs.length) {
         out.push('', '### 未回收伏笔（未到回收章节勿提前揭晓）');
         openFs.forEach((x) => {
-          const payoff = chTitle(chapters, x.payoffChapter);
+          const payoff = chTitle(chapters, x.payoffChapter) || String(x.payoffLabel || '').trim();
+          const planted = chTitle(chapters, x.plantedChapter) || String(x.plantedLabel || '').trim() || '未关联';
           out.push(
-            `- 《${x.title}》（埋设于：${chTitle(chapters, x.plantedChapter) || '未关联'}${payoff ? ' → 计划回收：' + payoff : ''}）：${x.content}${x.notes ? ' 备注：' + x.notes : ''}`
+            `- 《${x.title}》（埋设于：${planted}${payoff ? ' → 计划回收：' + payoff : ''}）：${x.content}${x.notes ? ' 备注：' + x.notes : ''}`
           );
         });
       }
@@ -211,7 +212,7 @@ export function buildContextText(project, data, { chapterId = '', mods = DEFAULT
         out.push('', '### 已回收伏笔（已经揭晓，勿再重复触发或写冲突）');
         doneFs.forEach((x) => {
           out.push(
-            `- 《${x.title}》（埋设：${chTitle(chapters, x.plantedChapter) || '未关联'} → 回收：${chTitle(chapters, x.payoffChapter) || '未关联'}）：${x.content}`
+            `- 《${x.title}》（埋设：${chTitle(chapters, x.plantedChapter) || String(x.plantedLabel || '').trim() || '未关联'} → 回收：${chTitle(chapters, x.payoffChapter) || String(x.payoffLabel || '').trim() || '未关联'}）：${x.content}`
           );
         });
       }
@@ -332,7 +333,7 @@ export function buildMemoryMarkdown(project, data) {
   out.push('## 未回收伏笔');
   foreshadow
     .filter((x) => x.status === '未回收')
-    .forEach((f) => out.push(`- 《${f.title}》（埋设：${chTitle(chapters, f.plantedChapter) || '未关联'}）：${f.content}`));
+    .forEach((f) => out.push(`- 《${f.title}》（埋设：${chTitle(chapters, f.plantedChapter) || String(f.plantedLabel || '').trim() || '未关联'}${String(f.payoffLabel || '').trim() ? ' → 计划回收：' + String(f.payoffLabel).trim() : ''}）：${f.content}`));
   out.push('');
   out.push('## 章节进度');
   chapters.forEach((c) => out.push(`- ${c.title}（${c.status}，${countWords(c.content)} 字）${c.summary ? '：' + c.summary : ''}`));
@@ -556,7 +557,9 @@ export function buildWriteContext(project, data, { chapterId = '', extraText = '
   if (fsHit.length) {
     out.push('', '## 伏笔提醒（未到回收点绝不提前揭晓）');
     for (const f of fsHit.slice(0, 5)) {
-      out.push(`- 《${f.title}》（${f.status}｜埋设：${chTitle(chapters, f.plantedChapter) || '未关联'}${f.payoffChapter ? ' → 回收：' + (chTitle(chapters, f.payoffChapter) || '未关联') : ''}）：${String(f.content || '').replace(/\n/g, ' ').slice(0, 180)}`);
+      const fPlant = chTitle(chapters, f.plantedChapter) || String(f.plantedLabel || '').trim() || '未关联';
+      const fPay = chTitle(chapters, f.payoffChapter) || String(f.payoffLabel || '').trim();
+      out.push(`- 《${f.title}》（${f.status}｜埋设：${fPlant}${fPay ? ' → 回收：' + fPay : ''}）：${String(f.content || '').replace(/\n/g, ' ').slice(0, 180)}`);
     }
   }
 

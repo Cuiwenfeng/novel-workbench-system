@@ -72,6 +72,8 @@ router.get(
       .map((f) => {
         const pIdx = idxOf.has(f.plantedChapter) ? idxOf.get(f.plantedChapter) : -1;
         const rIdx = idxOf.has(f.payoffChapter) ? idxOf.get(f.payoffChapter) : -1;
+        const pLabel = String(f.plantedLabel || '').trim();
+        const rLabel = String(f.payoffLabel || '').trim();
         const gapFromLatest = pIdx >= 0 && latestWrittenIdx >= pIdx ? latestWrittenIdx - pIdx : null;
         let level = 'ok';
         let hint = '';
@@ -84,16 +86,23 @@ router.get(
             hint = `即将在「${titleOf.get(f.payoffChapter)}」回收`;
           }
         } else if (rIdx < 0) {
-          level = 'no_payoff';
-          hint = gapFromLatest !== null && gapFromLatest >= 8 ? `已埋设 ${gapFromLatest} 章未设回收章` : '尚未指定计划回收章';
+          if (rLabel) {
+            level = 'planned';
+            hint = `计划于「${rLabel}」回收（章节尚待写到）`;
+          } else {
+            level = 'no_payoff';
+            hint = gapFromLatest !== null && gapFromLatest >= 8 ? `已埋设 ${gapFromLatest} 章未设回收章` : '尚未指定计划回收章';
+          }
         }
         return {
           id: f.id,
           title: f.title,
           plantedChapterId: f.plantedChapter || '',
-          plantedTitle: titleOf.get(f.plantedChapter) || '',
+          plantedTitle: titleOf.get(f.plantedChapter) || pLabel,
+          plantedLabel: pLabel,
           payoffChapterId: f.payoffChapter || '',
-          payoffTitle: titleOf.get(f.payoffChapter) || '',
+          payoffTitle: titleOf.get(f.payoffChapter) || rLabel,
+          payoffLabel: rLabel,
           gapFromLatest,
           level,
           hint,

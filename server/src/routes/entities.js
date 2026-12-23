@@ -10,7 +10,7 @@ function editableKeys(Model) {
   return Object.keys(Model.schema.paths).filter((k) => !EXCLUDE.has(k));
 }
 
-const CHAPTER_STATUS = ['草稿', '修订', '定稿'];
+const CHAPTER_STATUS = ['大纲', '草稿', '修订', '定稿'];
 
 /* ------------------------------ 通用实体 CRUD 工厂 ------------------------------ */
 const ENTITIES = [
