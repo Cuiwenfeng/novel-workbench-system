@@ -131,7 +131,7 @@ aiProjectRouter.post(
       .select('title summary content')
       .sort({ order: -1, createdAt: -1 });
     const prevSig = prevDoc ? String(prevDoc.content || '').slice(-300) + '|' + String(prevDoc.summary || '') : '';
-    const planHash = sha1Short(`p4|${chDoc.title}|${chDoc.summary || ''}|${prevSig}|${withLib ? 'full' : 'compact'}`);
+    const planHash = sha1Short(`p5|${chDoc.title}|${chDoc.outline || chDoc.summary || ''}|${prevSig}|${withLib ? 'full' : 'compact'}`);
 
     if (!body.force && !extra && chDoc.writingPlan && chDoc.writingPlanHash === planHash) {
       return res.json({
@@ -163,7 +163,7 @@ aiProjectRouter.post(
     const taskBlock =
       `【任务：制定本章「分场写作思路」（导演调度表，不是字数分配表）】\n` +
       `当前章节：${chDoc.title}（第 ${chIdx + 1} / ${chapters.length} 章，当前已写 ${countWords(existingBody)} 字）\n` +
-      `本章细纲：\n${chDoc.summary || '（暂无细纲，请依据上一章结尾与下一章边界拟定）'}\n` +
+      `本章细纲：\n${chDoc.outline || chDoc.summary || '（暂无细纲，请依据上一章结尾与下一章边界拟定）'}\n` +
       (existingBody
         ? `\n本章已有草稿节选（思路要说明怎么改，不要照抄草稿）：\n<<<已有草稿>>>\n${existingBody.slice(0, 1200)}\n<<<结束>>>\n`
         : '') +
@@ -273,7 +273,7 @@ aiProjectRouter.post(
         `【任务：按写作思路续写当前章节（只写下一场，不要收全章）】\n章节：${ch ? ch.title : '（未指定）'}\n` +
         `下面附上本章已写正文${tail ? `（已写 ${countWords(content)} 字，以下为${content.length > 8000 ? '末尾' : '全文'}）` : '（本章尚未着笔——请严格依据本章细纲与写作思路开写）'}：\n` +
         `<<<正文开始>>>\n${tail || '（空）'}\n<<<正文结束>>>\n` +
-        (ch && ch.summary ? `\n本章细纲：\n${ch.summary}\n` : '') +
+        (ch && (ch.outline || ch.summary) ? `\n本章细纲：\n${ch.outline || ch.summary}\n` : '') +
         (writingPlan ? `\n本章写作思路（按此分场推进，已完成的部分勿重复）：\n${writingPlan}\n` : '') +
         `\n请${tail ? '紧接正文' : '从本章开头'}续写约 ${targetWords} 字（约一场戏）：\n` +
         `1. 这场要办成一件事：谁想干什么、谁或什么在拦、结束时什么东西变了（钱物/信息/关系/危险，至少变一样）；\n` +
@@ -296,7 +296,7 @@ aiProjectRouter.post(
       taskBlock =
         `【任务：按本章细纲与写作思路写完整一章（硬性目标：${minWords}—${maxWords} 汉字）】\n` +
         `章节：${ch ? ch.title : '（未指定）'}\n` +
-        `本章细纲：\n${(ch && ch.summary) || '（无细纲，请严格按章节写作包里的上一章结尾与下一章边界推进本章）'}\n` +
+        `本章细纲：\n${(ch && (ch.outline || ch.summary)) || '（无细纲，请严格按章节写作包里的上一章结尾与下一章边界推进本章）'}\n` +
         (writingPlan ? `\n本章写作思路（严格按它的分场与收尾落点展开）：\n${writingPlan}\n` : '') +
         draftBlock +
         `\n【整章写作要求】\n` +
@@ -348,7 +348,7 @@ aiProjectRouter.post(
     } else {
       taskBlock =
         `【任务：按作者指令协助】\n当前章节：${ch ? ch.title : '（未指定）'}\n` +
-        (ch && ch.summary ? `本章摘要：${ch.summary}\n` : '') +
+        (ch && (ch.summary || ch.outline) ? `本章摘要：${ch.summary || ch.outline}\n` : '') +
         (writingPlan ? `本章写作思路：\n${writingPlan}\n` : '') +
         (content ? `\n本章已写正文（节选）：\n<<<正文开始>>>\n${content.slice(-4000)}\n<<<正文结束>>>\n` : '') +
         `\n作者指令：${instruction || '请基于全库大纲、人物、世界观与本章摘要，给出本章接下来的 3 个情节走向建议（每个 80 字内），并标出各自引用的设定及对伏笔的影响。'}`;
@@ -472,7 +472,7 @@ aiProjectRouter.post(
         const sceneTask =
           `【任务：写完整章 · 分场输出 · 第 ${i + 1} / ${sceneCount} 场】\n` +
           `章节：${ch ? ch.title : '（未指定）'}\n` +
-          `本章细纲：\n${(ch && ch.summary) || '（无细纲）'}\n` +
+          `本章细纲：\n${(ch && (ch.outline || ch.summary)) || '（无细纲）'}\n` +
           (writingPlan ? `\n本章写作思路（第 ${i + 1} 场按其中第 ${i + 1} 段展开；场次不足时按 起—承—转—合 对应）：\n${writingPlan}\n` : '') +
           bridgeBlock +
           (soFar
@@ -866,6 +866,7 @@ aiProjectRouter.post(
     const turnPrompt =
       `【当前章节最新状态】\n` +
       `章节：${chDoc.title}（${chDoc.status}，共 ${countWords(curContent)} 字）\n` +
+      `本章细纲：${chDoc.outline || '（无）'}\n` +
       `本章摘要：${chDoc.summary || '（无）'}\n` +
       `当前正文：\n<<<当前正文开始>>>\n${clippedBody || '（本章正文目前为空）'}\n<<<当前正文结束>>>\n` +
       (selection ? `\n【作者当前选中的正文片段（${countWords(selection)} 字）】\n<<<选中片段开始>>>\n${selection}\n<<<选中片段结束>>>\n` : '') +
@@ -974,7 +975,7 @@ aiProjectRouter.post(
       const ch = data.chapters.find((c) => c.id === String(body.chapterId));
       if (ch) {
         chapterNo = ch.title || '';
-        scene = String(ch.content || '').trim() || String(ch.summary || '').trim();
+        scene = String(ch.content || '').trim() || String(ch.summary || ch.outline || '').trim();
       }
     }
     const sceneClipped = scene.length > 3000 ? scene.slice(0, 3000) : scene;
@@ -1062,7 +1063,7 @@ aiProjectRouter.post(
     const kind = CHARACTER_KINDS.includes(body.kind) ? body.kind : '路人';
 
     const content = String(ch.content || '').trim();
-    const summary = String(ch.summary || '').trim();
+    const summary = String(ch.outline || ch.summary || '').trim();
     // 取正文结尾 1800 字作为衔接锚点（出场要接得上正在发生的事）
     const tail = content.length > 1800 ? content.slice(-1800) : content;
 
@@ -1145,7 +1146,7 @@ function parseJsonLoose(raw) {
 
 async function syncOneChapter(project, ch, charNames) {
   const hasContent = !!(ch.content || '').trim();
-  const srcText = hasContent ? ch.content : ch.summary || '';
+  const srcText = hasContent ? ch.content : ch.summary || ch.outline || '';
   const source = hasContent ? '正文' : '摘要';
   const hash = sha1Short(source + '|' + srcText);
   const old = await Timeline.find({ projectId: project._id, chapterId: ch.id, source: { $in: ['正文', '摘要'] } });
@@ -1204,7 +1205,7 @@ aiProjectRouter.post(
       targets = targets.filter((c) => c.id === String(body.chapterId));
       if (!targets.length) throw new HttpError(404, '章节不存在');
     }
-    const valid = targets.filter((c) => (c.content || '').trim() || (c.summary || '').trim());
+    const valid = targets.filter((c) => (c.content || '').trim() || (c.summary || '').trim() || (c.outline || '').trim());
     if (!valid.length) throw new HttpError(400, '所选章节既没有正文也没有摘要，无法同步时间线');
     const charNames = data.characters
       .map((c) => c.name)
@@ -1272,7 +1273,7 @@ aiProjectRouter.post(
     if (!ch) throw new HttpError(404, '章节不存在');
 
     const hasContent = !!(ch.content || '').trim();
-    const srcText = hasContent ? String(ch.content) : String(ch.summary || '');
+    const srcText = hasContent ? String(ch.content) : String(ch.summary || ch.outline || '');
     if (!srcText.trim()) throw new HttpError(400, '本章还没有正文或摘要，无法同步');
     const source = hasContent ? '正文' : '摘要';
     const hash = sha1Short(source + '|' + srcText);
@@ -1689,158 +1690,6 @@ aiProjectRouter.post(
       localRefs: locals.map((l) => l.src),
       usage: out.usage,
       model: out.model,
-    });
-  })
-);
-
-/* ================================================================
- * 大纲页面 AI 辅助（全库串联）
- *   POST /api/projects/:pid/ai/outline
- *   body: {
- *     mode: 'diagnose' | 'refineChapter' | 'nextChapters' | 'volumeBreakdown' | 'assistEdit',
- *     chapterNo?, chapterTitle?, chapterDetail?,
- *     volumeIndex?, volumeTitle?, volumeText?,
- *     count?, instruction?, withLibrary?
- *   }
- * ================================================================ */
-const OUTLINE_MODES = ['diagnose', 'refineChapter', 'nextChapters', 'volumeBreakdown', 'assistEdit'];
-
-aiProjectRouter.post(
-  '/ai/outline',
-  asyncH(async (req, res) => {
-    const p = req.project;
-    const body = req.body || {};
-    const mode = OUTLINE_MODES.includes(body.mode) ? body.mode : 'diagnose';
-    const instruction = String(body.instruction || '').trim();
-
-    const data = await loadProjectData(p._id);
-    const useFull = body.withLibrary === true;
-    const mods = { ...DEFAULT_MODS, chapterBody: false, library: useFull };
-    const ctx = useFull
-      ? buildContextText(p.toJSON(), data, { chapterId: '', mods })
-      : buildWriteContext(p.toJSON(), data, { chapterId: '', extraText: [body.chapterTitle, body.chapterDetail, body.volumeTitle, instruction].filter(Boolean).join('\n') });
-    const sources = summarizeSources(data, mods);
-    const conventions = data.memory
-      .filter((m) => m.type === '写作约定')
-      .map((m) => `### ${m.title}\n${m.content}`)
-      .join('\n\n');
-
-    const system = `${systemBase(p)}\n\n## 写作约定（必须遵守）\n${conventions}\n\n## ${useFull ? '全库资料与长期记忆（全量上下文）' : '精选上下文包'}（约 ${countWords(ctx)} 字）\n${ctx}`;
-
-    let userPrompt = '';
-    let temperature = 0.55;
-    let maxTokens = 2600;
-    let wantJson = false;
-
-    if (mode === 'diagnose') {
-      userPrompt =
-        '【任务：全书总纲深度诊断与优化建议】\n' +
-        '请站在**番茄爆款头部主编 + 七月新番级历史考据顾问**双视角，严格对照资料（总纲、首卷 30 章细纲、人物库、世界观、史实与科技攀爬表、伏笔台、记忆库），输出一份毒辣犀利、直接可落地的诊断报告（700—1100 字）：\n' +
-        '一、核心优势（2—3 条：本大纲最炸裂的爆点、金融/《晚明》式科技联动与群像看点）\n' +
-        '二、番茄留存与节奏风险（前 10 章及第 11—30 章：哪里过闷、爽点密度不够、缺冷幽默调剂或钩子不够狠，给具体改法）\n' +
-        '三、史实、时间线、科技攀爬与伏笔隐患（查冲突、查出场过早、查技术跳跃是否缺铺垫）\n' +
-        '四、最值得立刻落地的 3 个高价值改动（精确到卷/章、怎么改成又严谨又好笑又爽）\n' +
-        (instruction ? `\n作者重点关切：${instruction}` : '');
-      temperature = 0.4;
-      maxTokens = 2400;
-    } else if (mode === 'refineChapter') {
-      const chNo = Number(body.chapterNo) || 0;
-      const chTitle = String(body.chapterTitle || '').trim();
-      const chDetail = String(body.chapterDetail || '').trim();
-      wantJson = true;
-      userPrompt =
-        `【任务：优化并完善「第${chNo || '?'}章 ${chTitle}」分章细纲】\n` +
-        `当前总纲细纲：\n${chDetail || '（空）'}\n` +
-        (instruction ? `\n作者修改要求（最高优先级）：${instruction}\n` : '') +
-        '\n请严格按“七月新番之严谨 × 榴弹怕水之诙谐欢乐 × 贼道三痴之烟火质感 × 番茄爆款爽点钩子”标准优化本章细纲，足以撑起 2800—3200 字饱满正文。\n' +
-        '只返回一个 JSON 对象：\n' +
-        '{"analysis":"诊断与优化要点（120—240 字，直说补强了哪处爽点/笑点/烟火细节/考据依据）",' +
-        '"outlineText":"规范分章细纲（含 功能 / 情节 / 人情锚点 / 爽点 / 史锚 / 钩子 六项，共 280—480 字）",' +
-        '"summaryDraft":"可直接写入写作台「本章摘要」的精炼版细纲（200—320 字，末尾附【本章人物：…】）"}';
-      temperature = 0.55;
-      maxTokens = 2200;
-    } else if (mode === 'nextChapters') {
-      const count = Math.min(5, Math.max(1, Number(body.count) || 3));
-      const existingNos = data.chapters
-        .map((c) => {
-          const m = String(c.title || '').match(/^第\s*(\d+)\s*章/);
-          return m ? Number(m[1]) : 0;
-        })
-        .filter((n) => n > 0);
-      const startNo = Math.max(30, ...existingNos) + 1;
-      const lastChapters = data.chapters
-        .slice(-5)
-        .map((c) => `- ${c.title}：${c.summary || '（无摘要）'}`)
-        .join('\n');
-      wantJson = true;
-      userPrompt =
-        `【任务：续推接下来的 ${count} 章分章细纲（第 ${startNo} 章 — 第 ${startNo + count - 1} 章）】\n` +
-        `当前已有末尾章节：\n${lastChapters || '（无）'}\n` +
-        (instruction ? `\n作者方向要求：${instruction}\n` : '') +
-        '\n请严格承接总纲分卷规划（如卷一海上/澎湖/苦力营阶段）与末尾章节，严守全库人物、时间线与伏笔状态，不要乱造重要新人物，每章细纲要足以撑起 2500—3000 字正文。\n' +
-        '只返回一个 JSON 对象：\n' +
-        '{"overview":"这几章的整体节奏衔接说明（80—150 字）",' +
-        `"chapters":[{"no":${startNo},"title":"第${startNo}章 章节名（2—6字精炼标题）","summary":"本章细纲摘要（180—280 字：含开场场景、核心事件与阻力、转折、自然收束）","notes":"涉及人物、地点、物价/史实或伏笔提示（40—80 字）"}]}`;
-      temperature = 0.7;
-      maxTokens = 2600;
-    } else if (mode === 'volumeBreakdown') {
-      const vTitle = String(body.volumeTitle || '').trim();
-      const vText = String(body.volumeText || '').trim().slice(0, 6000);
-      userPrompt =
-        `【任务：深度拆解分卷大纲 · ${vTitle || '当前卷'}】\n` +
-        (vText ? `本卷现有总纲内容：\n${vText}\n\n` : '') +
-        (instruction ? `作者重点要求：${instruction}\n\n` : '') +
-        '请结合全库资料（总纲、历史人物使用表、史实年表、世界观、伏笔台与代价设计），为本卷输出一份可直接落地执行的【分卷施工拆解】（800—1200 字）：\n' +
-        '一、阶段节奏划分（将本卷拆成 4—6 个清晰小阶段，标明起止章区间、核心目标、代表性冲突与情绪基调）\n' +
-        '二、核心做局 / 海战 / 权谋名场面（列出 3—4 个必写高潮，交代明代真实操作细节与阻力，拒绝一句话搞垮对手）\n' +
-        '三、历史人物与配角群像调度（严守生卒年与任职时间窗，标明谁在何时制造什么难题）\n' +
-        '四、本卷伏笔埋设、回收与「赢了但输了」代价落点';
-      temperature = 0.65;
-      maxTokens = 2800;
-    } else {
-      // assistEdit
-      userPrompt =
-        '【任务：大纲原文编辑助手】\n' +
-        `作者要求：${instruction || '请结合全库总纲，拟写一段可直接补充进大纲的规范条目。'}\n\n` +
-        '请严格遵守全库设定与大纲现有编号格式（如「第X编」「X.Y 标题」「第N章 标题」「功能：/ 情节：/ 人情锚点：/ 钩子：」），直接输出可复制粘贴进大纲原文的规范纯文本（不要 Markdown 代码块、不要多余寒暄）。';
-      temperature = 0.65;
-      maxTokens = 2400;
-    }
-
-    const out = await chat({
-      model: aiModels().plan,
-      messages: [
-        { role: 'system', content: system },
-        { role: 'user', content: userPrompt },
-      ],
-      temperature,
-      maxTokens,
-      json: wantJson,
-      timeoutMs: 180000,
-    });
-
-    if (wantJson) {
-      const obj = parseJsonLoose(out.content);
-      if (!obj || typeof obj !== 'object') throw new HttpError(502, 'AI 返回格式解析失败，请重试');
-      return res.json({
-        ok: true,
-        mode,
-        data: obj,
-        usage: out.usage,
-        model: out.model,
-        contextWords: countWords(ctx),
-        sources,
-      });
-    }
-
-    res.json({
-      ok: true,
-      mode,
-      content: out.content,
-      usage: out.usage,
-      model: out.model,
-      contextWords: countWords(ctx),
-      sources,
     });
   })
 );

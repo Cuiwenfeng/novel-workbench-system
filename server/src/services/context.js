@@ -108,8 +108,10 @@ export function buildContextText(project, data, { chapterId = '', mods = DEFAULT
 
   if (mods.memSummaries) {
     const sm = memory.filter((x) => x.type === '章节摘要');
-    if (sm.length) {
-      section('章节摘要记忆（剧情进展）');
+    const chSums = chapters.filter((c) => String(c.summary || '').trim());
+    if (chSums.length || sm.length) {
+      section('章节摘要记忆（写后剧情进展）');
+      chSums.forEach((c) => out.push(`- ${c.title}：${String(c.summary).replace(/\s+/g, ' ').trim()}`));
       sm.forEach((x) => out.push(`- ${x.date ? '[' + x.date + '] ' : ''}${x.title}：${x.content}`));
     }
   }
@@ -119,7 +121,7 @@ export function buildContextText(project, data, { chapterId = '', mods = DEFAULT
     chapters.forEach((c, idx) => {
       const mark = ch && c.id === ch.id ? '【当前章】' : '';
       const wc = countWords(c.content);
-      const sum = String(c.summary || '').replace(/\s+/g, ' ').trim();
+      const sum = String(c.summary || c.outline || '').replace(/\s+/g, ' ').trim();
       out.push(`- ${mark}${idx + 1}. ${c.title}（${c.status || '草稿'}${wc ? ' · ' + wc + '字' : ''}）${sum ? '：' + sum : ''}`);
     });
     if (prevCh) {
@@ -132,8 +134,8 @@ export function buildContextText(project, data, { chapterId = '', mods = DEFAULT
     if (nextCh) {
       out.push(
         '',
-        `### 下一章预告（${nextCh.title}，供控制本章收束边界，切勿提前写掉下一章核心剧情）`,
-        nextCh.summary || '（暂无摘要）'
+        `### 下一章细纲（${nextCh.title}，供控制本章收束边界，切勿提前写掉下一章核心剧情）`,
+        nextCh.outline || nextCh.summary || '（暂无细纲）'
       );
     }
   }
@@ -265,9 +267,10 @@ export function buildContextText(project, data, { chapterId = '', mods = DEFAULT
   }
 
   if (ch) {
-    if (mods.chapterSummary && ch.summary) {
-      section(`当前章节（${ch.title}）摘要 / 细纲`);
-      out.push(ch.summary);
+    if (mods.chapterSummary && (ch.outline || ch.summary)) {
+      section(`当前章节（${ch.title}）细纲与摘要`);
+      if (ch.outline) out.push(`### 本章细纲（写前蓝图）\n${ch.outline}`);
+      if (ch.summary) out.push(`### 本章摘要（写后梗概）\n${ch.summary}`);
     }
     if (mods.chapterBody) {
       section(`当前章节正文（${ch.title}）`);
@@ -336,7 +339,7 @@ export function buildMemoryMarkdown(project, data) {
     .forEach((f) => out.push(`- 《${f.title}》（埋设：${chTitle(chapters, f.plantedChapter) || String(f.plantedLabel || '').trim() || '未关联'}${String(f.payoffLabel || '').trim() ? ' → 计划回收：' + String(f.payoffLabel).trim() : ''}）：${f.content}`));
   out.push('');
   out.push('## 章节进度');
-  chapters.forEach((c) => out.push(`- ${c.title}（${c.status}，${countWords(c.content)} 字）${c.summary ? '：' + c.summary : ''}`));
+  chapters.forEach((c) => out.push(`- ${c.title}（${c.status}，${countWords(c.content)} 字）${c.summary ? '：' + c.summary : c.outline ? '：' + c.outline : ''}`));
   out.push('');
   out.push('## 资料库');
   library.forEach((l) => out.push(`- [${l.category || '资料'}] ${l.title}：${String(l.excerpt || '').replace(/\n/g, ' ')}${l.source ? '（来源：' + l.source + '）' : ''}`));
@@ -377,7 +380,7 @@ export function buildWriteContext(project, data, { chapterId = '', extraText = '
 
   const prevBody = prevCh ? String(prevCh.content || '').trim() : '';
   const prevTail = prevBody ? (prevBody.length > 1600 ? '……' + prevBody.slice(-1600) : prevBody) : '';
-  const hay = [ch && ch.summary, extraText, prevTail, nextCh && nextCh.summary].filter(Boolean).join('\n');
+  const hay = [ch && ch.outline, ch && ch.summary, extraText, prevTail, nextCh && nextCh.outline].filter(Boolean).join('\n');
 
   const out = [];
   out.push(`# 章节写作包 · 《${project.title}》${project.volume ? ' ' + project.volume : ''}${project.era ? '（' + project.era + '）' : ''}`);
@@ -388,13 +391,13 @@ export function buildWriteContext(project, data, { chapterId = '', extraText = '
   out.push('', '## 一、本章细纲（本章必须演完的内容）');
   if (ch) {
     out.push(`- 章节：${ch.title}（第 ${idx + 1} / ${chapters.length} 章 · ${ch.status || '草稿'} · 当前 ${countWords(ch.content)} 字）`);
-    out.push(String(ch.summary || '（无细纲，请严格按上一章结尾与下一章边界推进）').trim());
+    out.push(String(ch.outline || ch.summary || '（无细纲，请严格按上一章结尾与下一章边界推进）').trim());
   } else {
     out.push('（未指定章节）');
   }
   if (nextCh) {
     out.push('', `## 二、下一章边界（只用来防止抢写；本章绝不能写掉它的核心事件）`);
-    out.push(`下一章：${nextCh.title}\n${String(nextCh.summary || '（无）').trim()}`);
+    out.push(`下一章：${nextCh.title}\n${String(nextCh.outline || nextCh.summary || '（无）').trim()}`);
   }
 
   /* 上一章结构化状态快照（JSON Fact Sheet，比散文更稳的硬事实锚点） */
@@ -409,7 +412,7 @@ export function buildWriteContext(project, data, { chapterId = '', extraText = '
   if (prevCh) {
     out.push(`上一章：${prevCh.title}（${countWords(prevCh.content)} 字）`);
     out.push('<<<上一章结尾开始>>>');
-    out.push(prevTail || `（上一章无正文，仅有摘要：${String(prevCh.summary || '无').trim()}）`);
+    out.push(prevTail || `（上一章无正文，仅有细纲：${String(prevCh.outline || prevCh.summary || '无').trim()}）`);
     out.push('<<<上一章结尾结束>>>');
   } else {
     out.push('（这是全书第一章，无上一章）');
@@ -417,7 +420,7 @@ export function buildWriteContext(project, data, { chapterId = '', extraText = '
 
   /* 出场人物卡（按本章【本章人物】标签 + 摘要/正文/上章衔接 + firstChapter 登场章次智能调度） */
   const curTitle = ch ? String(ch.title || '') : '';
-  const curSum = ch ? String(ch.summary || '') : '';
+  const curSum = ch ? String(ch.outline || ch.summary || '') : '';
   const chNoM = curTitle.match(/^第\s*(\d+)\s*章/);
   const curChNo = chNoM ? Number(chNoM[1]) : idx >= 0 ? idx + 1 : 0;
   // 检测本章摘要里显式标注的【本章人物：A、B、C】
@@ -607,8 +610,8 @@ export function buildWriteContext(project, data, { chapterId = '', extraText = '
 
   /* 硬数字与动态算术核对（不写死利率，完全按当前章节与记忆原文由代码计算） */
   const arithmeticText = [
-    ch && ch.summary,
-    prevCh && prevCh.summary,
+    ch && (ch.outline || ch.summary),
+    prevCh && (prevCh.outline || prevCh.summary),
     ...stateMem.map((m) => m.content || ''),
     extraText,
   ].filter(Boolean).join('\n');

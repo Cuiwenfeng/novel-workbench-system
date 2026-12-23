@@ -106,6 +106,7 @@ router.post('/import', asyncH(async (req, res) => {
         status: pickEnum(c && c.status, CHAPTER_STATUS, '草稿'),
         order: toNum(c && c.order, i + 1),
         content,
+        outline: str(c && c.outline) || str(c && c.summary),
         summary: str(c && c.summary),
         wordCount: countWords(content),
       };

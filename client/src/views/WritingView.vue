@@ -41,14 +41,15 @@ const canUndo = computed(() => !!(ch.value && undoMap[ch.value.id] && undoMap[ch
 function pushUndo(c, label) {
   if (!c || !c.id) return;
   if (!undoMap[c.id]) undoMap[c.id] = [];
-  undoMap[c.id].push({ content: c.content || '', summary: c.summary || '', label });
+  undoMap[c.id].push({ content: c.content || '', outline: c.outline || '', summary: c.summary || '', label });
   if (undoMap[c.id].length > 15) undoMap[c.id].shift();
   // 同时异步写入 MongoDB 版本快照，刷新浏览器后仍可回滚与 Diff 对比
-  if (store.currentId && (String(c.content || '').trim() || String(c.summary || '').trim())) {
+  if (store.currentId && (String(c.content || '').trim() || String(c.outline || '').trim() || String(c.summary || '').trim())) {
     api
       .post(`/projects/${store.currentId}/chapters/${c.id}/revisions`, {
         label: label + '前',
         content: c.content || '',
+        outline: c.outline || '',
         summary: c.summary || '',
       })
       .catch(() => {});
@@ -153,9 +154,10 @@ async function restoreRevision() {
     const res = await api.post(`/projects/${store.currentId}/chapters/${c.id}/revisions/${rev.selected.id}/restore`);
     if (res.item) {
       applyBodyContent(c, res.item.content || '');
+      c.outline = res.item.outline || '';
       c.summary = res.item.summary || '';
       c.updatedAt = res.item.updatedAt;
-      lastSaved = { id: c.id, content: c.content, title: c.title, summary: c.summary };
+      lastSaved = { id: c.id, content: c.content, title: c.title, outline: c.outline, summary: c.summary };
     }
     store.toast(`已回滚到「${rev.selected.label}」（原稿已自动备份）`);
     await loadRevisionList();
@@ -215,7 +217,7 @@ const relatedForeshadowCount = computed(() => codexForeshadows.value.filter((f) 
 
 const codexCharacters = computed(() => {
   const c = ch.value;
-  const hay = c ? (c.summary || '') + '\n' + (c.content || '') : '';
+  const hay = c ? (c.outline || '') + '\n' + (c.summary || '') + '\n' + (c.content || '') : '';
   const q = codex.query.trim().toLowerCase();
   return store.characters
     .map((p) => {
@@ -247,6 +249,7 @@ async function undoLastAiEdit() {
   if (!c || !undoMap[c.id] || !undoMap[c.id].length) return;
   const snap = undoMap[c.id].pop();
   applyBodyContent(c, snap.content);
+  c.outline = snap.outline || '';
   c.summary = snap.summary;
   await flushNow();
   store.toast(`已撤回「${snap.label}」`);
@@ -255,12 +258,16 @@ async function undoLastAiEdit() {
 /* ---------- 自动保存：500ms 防抖 + 串行队列 + 循环吸收最新输入 ---------- */
 let saveTimer = null;
 let savePromise = null;
-let lastSaved = { id: null, content: '', title: '', summary: '' };
+let lastSaved = { id: null, content: '', title: '', outline: '', summary: '' };
 
 function isDirty(c) {
   return (
     !!c &&
-    (lastSaved.id !== c.id || lastSaved.content !== c.content || lastSaved.title !== c.title || lastSaved.summary !== c.summary)
+    (lastSaved.id !== c.id ||
+      lastSaved.content !== c.content ||
+      lastSaved.title !== c.title ||
+      lastSaved.outline !== c.outline ||
+      lastSaved.summary !== c.summary)
   );
 }
 
@@ -288,10 +295,11 @@ async function runSave(c) {
   try {
     let guard = 0;
     while (guard++ < 20) {
-      const sent = { id: c.id, content: c.content, title: c.title, summary: c.summary };
+      const sent = { id: c.id, content: c.content, title: c.title, outline: c.outline, summary: c.summary };
       const res = await api.patch(`/projects/${store.currentId}/chapters/${c.id}`, {
         content: sent.content,
         title: sent.title || '新章节',
+        outline: sent.outline,
         summary: sent.summary,
       });
       lastSaved = { ...sent, title: res.item.title };
@@ -300,7 +308,7 @@ async function runSave(c) {
         c.updatedAt = res.item.updatedAt;
         if (res.dailyLog) store.project.dailyLog = res.dailyLog;
       }
-      if (c.content === sent.content && c.title === sent.title && c.summary === sent.summary) break;
+      if (c.content === sent.content && c.title === sent.title && c.outline === sent.outline && c.summary === sent.summary) break;
     }
     store.saveLabel = '已自动保存 ' + timeStr();
   } catch (e) {
@@ -336,6 +344,13 @@ function onTitleInput(e) {
   const c = ch.value;
   if (!c) return;
   c.title = e.target.value;
+  schedule();
+}
+
+function onOutlineInput(e) {
+  const c = ch.value;
+  if (!c) return;
+  c.outline = e.target.value;
   schedule();
 }
 
@@ -1017,7 +1032,7 @@ async function aiSummarize() {
 async function syncChapter(auto = false) {
   const c = ch.value;
   if (!c || tlBusy.value) return;
-  if (!(c.content || '').trim() && !(c.summary || '').trim()) {
+  if (!(c.content || '').trim() && !(c.outline || '').trim() && !(c.summary || '').trim()) {
     if (!auto) store.toast('本章还没有正文或摘要，无法同步', 'err');
     return;
   }
@@ -1192,11 +1207,23 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
 
         <div class="summary-box">
           <div class="summary-head">
-            <label>本章摘要（写给记忆库：发生了什么、留下什么钩子。生成上下文包时会自动带上）</label>
+            <label>本章细纲 · outline（写前蓝图：本章必须演完的事件、目标、数字与章末钩子；进入写作包驱动 AI 生成，写完请勿覆盖）</label>
+          </div>
+          <textarea
+            class="chapter-summary"
+            placeholder="例：崔源在周记后堂一盏茶扒穿三处黑账，反提预支二两五钱与独掌船账权，章末落在三天奔七宝买棺…"
+            :value="ch.outline || ''"
+            @input="onOutlineInput"
+          ></textarea>
+        </div>
+
+        <div class="summary-box">
+          <div class="summary-head">
+            <label>本章摘要 · summary（写后梗概：实际写成了什么、关键转折与局面变化；供记忆、审计、导出与时间线使用）</label>
             <button
               class="btn btn-sm btn-ai"
               :disabled="aiSummaryBusy || !ch.content.trim()"
-              :title="ch.content.trim() ? '用 DeepSeek 根据本章正文提炼摘要，写入记忆' : '本章还没有正文'"
+              :title="ch.content.trim() ? '用 DeepSeek 根据本章正文提炼摘要，只写 summary，不动 outline' : '本章还没有正文'"
               @click="aiSummarize"
             >
               {{ aiSummaryBusy ? '提炼中…' : '✦ AI 提炼摘要' }}
@@ -1204,8 +1231,8 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
           </div>
           <textarea
             class="chapter-summary"
-            placeholder="例：沈砚舟在月港码头发现有人盯梢，决定先不动声色…"
-            :value="ch.summary"
+            placeholder="例：崔源当众算死红棺复利，逼退铁锤并记入黑账簿；章末背钱默奔赴河埠头…"
+            :value="ch.summary || ''"
             @input="onSummaryInput"
           ></textarea>
         </div>
@@ -1290,7 +1317,7 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
             <template v-else>
               <div class="codex-card hot">
                 <div class="cc-top"><b>{{ prevChapterObj.title }}</b><span class="badge badge-cyan">{{ fmtNum(countWords(prevChapterObj.content)) }} 字</span></div>
-                <p v-if="prevChapterObj.summary" class="cc-body">{{ prevChapterObj.summary }}</p>
+                <p v-if="prevChapterObj.summary || prevChapterObj.outline" class="cc-body">{{ prevChapterObj.summary || prevChapterObj.outline }}</p>
               </div>
               <div v-if="prevChapterObj.stateSnapshot" class="codex-card">
                 <div class="cc-top"><b>🗂 上章结束事实快照</b></div>

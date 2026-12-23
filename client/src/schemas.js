@@ -93,7 +93,8 @@ export const SCHEMAS = {
     fields: [
       { k: 'title', label: '章节标题', type: 'text', req: true, ph: '如：第四章 银潮暗涌' },
       { k: 'status', label: '写作状态', type: 'select', options: ['大纲', '草稿', '修订', '定稿'], half: true },
-      { k: 'summary', label: '本章摘要（会进入上下文包）', type: 'textarea', rows: 5, ph: '一句话概括本章发生了什么、留下了什么钩子…' },
+      { k: 'outline', label: '本章细纲（写前蓝图，进入写作包驱动 AI 生成）', type: 'textarea', rows: 5, ph: '本章必须演完的事件、目标、数字与章末钩子…' },
+      { k: 'summary', label: '本章摘要（写后梗概，供记忆/审计/导出）', type: 'textarea', rows: 4, ph: '实际写成了什么、关键转折与局面变化…' },
     ],
   },
   project: {

@@ -71,6 +71,9 @@ const chapterSchema = new Schema(
     status: { type: String, enum: ['大纲', '草稿', '修订', '定稿'], default: '草稿' },
     order: { type: Number, default: 0 },
     content: { type: String, default: '' },
+    // 写前细纲（本章必须演完的事件/目标/钩子，驱动 AI 写作与上下文联想）
+    outline: { type: String, default: '' },
+    // 写后摘要（实际写成的剧情与局面变化，供记忆/审计/导出/时间线使用）
     summary: { type: String, default: '' },
     wordCount: { type: Number, default: 0 },
     writingPlan: { type: String, default: '' },
@@ -189,6 +192,7 @@ const chapterRevisionSchema = new Schema(
     label: { type: String, default: '手动快照' },
     title: { type: String, default: '' },
     content: { type: String, default: '' },
+    outline: { type: String, default: '' },
     summary: { type: String, default: '' },
     wordCount: { type: Number, default: 0 },
   },

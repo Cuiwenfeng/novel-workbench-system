@@ -103,6 +103,7 @@ router.post(
       projectId: pid,
       title: String(body.title || '').trim() || '新章节',
       status: CHAPTER_STATUS.includes(body.status) ? body.status : '草稿',
+      outline: String(body.outline || body.summary || ''),
       summary: String(body.summary || ''),
       content,
       wordCount: countWords(content),
@@ -141,6 +142,7 @@ router.patch(
       if (t) doc.title = t;
     }
     if (body.status !== undefined && CHAPTER_STATUS.includes(body.status)) doc.status = body.status;
+    if (body.outline !== undefined) doc.outline = String(body.outline);
     if (body.summary !== undefined) doc.summary = String(body.summary);
     if (body.writingPlan !== undefined) doc.writingPlan = String(body.writingPlan);
     if (body.stateSnapshot !== undefined) {
@@ -199,18 +201,19 @@ router.post(
   '/chapters/:id/revisions',
   asyncH(async (req, res) => {
     const pid = req.project._id;
-    const ch = await Chapter.findOne({ _id: req.params.id, projectId: pid }).select('title content summary wordCount');
+    const ch = await Chapter.findOne({ _id: req.params.id, projectId: pid }).select('title content outline summary wordCount');
     if (!ch) throw new HttpError(404, '章节不存在');
     const body = req.body || {};
     const label = String(body.label || '手动快照').trim().slice(0, 60) || '手动快照';
     const content = body.content !== undefined ? String(body.content) : String(ch.content || '');
+    const outline = body.outline !== undefined ? String(body.outline) : String(ch.outline || '');
     const summary = body.summary !== undefined ? String(body.summary) : String(ch.summary || '');
 
     // 若最新一条内容与当前完全一致且标签相同，则跳过重复快照
     const latest = await ChapterRevision.findOne({ projectId: pid, chapterId: req.params.id })
       .sort({ createdAt: -1, _id: -1 })
-      .select('content summary label');
-    if (latest && latest.content === content && latest.summary === summary && !body.force) {
+      .select('content outline summary label');
+    if (latest && latest.content === content && String(latest.outline || '') === outline && latest.summary === summary && !body.force) {
       return res.json({ ok: true, skipped: true, item: latest.toJSON() });
     }
 
@@ -220,6 +223,7 @@ router.post(
       label,
       title: ch.title,
       content,
+      outline,
       summary,
       wordCount: countWords(content),
     });
@@ -256,19 +260,25 @@ router.post(
     if (!rev) throw new HttpError(404, '版本快照不存在');
 
     // 回滚前先自动备份当前内容，确保随时可再后悔
-    if (String(ch.content || '') !== String(rev.content || '') || String(ch.summary || '') !== String(rev.summary || '')) {
+    if (
+      String(ch.content || '') !== String(rev.content || '') ||
+      String(ch.outline || '') !== String(rev.outline || '') ||
+      String(ch.summary || '') !== String(rev.summary || '')
+    ) {
       await ChapterRevision.create({
         projectId: pid,
         chapterId: String(ch._id),
         label: '回滚前自动备份',
         title: ch.title,
         content: String(ch.content || ''),
+        outline: String(ch.outline || ''),
         summary: String(ch.summary || ''),
         wordCount: countWords(ch.content),
       });
     }
 
     ch.content = String(rev.content || '');
+    ch.outline = String(rev.outline || '');
     ch.summary = String(rev.summary || '');
     ch.wordCount = countWords(ch.content);
     await ch.save();

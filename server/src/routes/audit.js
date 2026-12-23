@@ -26,13 +26,16 @@ router.get(
     let lintCleanCount = 0;
     let snapshotCount = 0;
     let summaryCount = 0;
+    let outlineCount = 0;
 
     const chapterReports = chapters.map((c, idx) => {
       const text = String(c.content || '').trim();
       const wc = countWords(text);
       const hasContent = wc > 0;
+      const hasOutline = !!String(c.outline || '').trim();
       const hasSummary = !!String(c.summary || '').trim();
       const hasSnapshot = !!(c.stateSnapshot && typeof c.stateSnapshot === 'object');
+      if (hasOutline) outlineCount++;
       if (hasSummary) summaryCount++;
       if (hasContent) {
         latestWrittenIdx = idx;
@@ -139,6 +142,7 @@ router.get(
     // 4) 跨章利率 / 数值冲突扫描（复用 extractArithmeticHints）
     const combinedMetaText = [
       ...memory.map((m) => `[记忆·${m.title}] ${m.content || ''}`),
+      ...chapters.map((c) => (c.outline ? `[细纲·${c.title}] ${c.outline}` : '')),
       ...chapters.map((c) => (c.summary ? `[摘要·${c.title}] ${c.summary}` : '')),
     ].filter(Boolean).join('\n');
     const arithmeticWarnings = extractArithmeticHints(combinedMetaText);
@@ -172,6 +176,8 @@ router.get(
         totalLintMed,
         snapshotCount,
         snapshotPct: writtenChapters.length ? Math.round((snapshotCount / writtenChapters.length) * 100) : 0,
+        outlineCount,
+        outlinePct: chapters.length ? Math.round((outlineCount / chapters.length) * 100) : 0,
         summaryCount,
         summaryPct: chapters.length ? Math.round((summaryCount / chapters.length) * 100) : 0,
         openForeshadowCount: foreshadowAlerts.length,

@@ -21,7 +21,7 @@ const MODS = [
   ['foreshadow', '伏笔台', '未回收伏笔（勿泄底）+ 已回收伏笔（防重复）'],
   ['timeline', '完整时间线', '史实背景年表 + 正文/摘要提取的故事线'],
   ['library', '大纲与资料库', '总纲全文、历史人物使用表与考据素材（默认开启）'],
-  ['chapterSummary', '本章摘要 / 大纲', '当前章节的 summary'],
+  ['chapterSummary', '本章细纲与摘要', 'outline（写前细纲）+ summary（写后梗概）'],
   ['chapterBody', '当前章节正文', '接续写作时附上已写正文'],
 ];
 
