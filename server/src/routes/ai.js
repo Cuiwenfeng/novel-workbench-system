@@ -11,6 +11,8 @@ import {
   reviewChapterDraft,
   repairDraft,
   extractStateSnapshot,
+  buildStyleProfile,
+  detectAiFlavor,
 } from '../services/qualityGate.js';
 import { asyncH, HttpError, countWords, dateStr } from '../utils.js';
 
@@ -66,8 +68,8 @@ const STYLE_DNA =
   '· 骨（七月新番之严谨）：制度、官职、赋役、后勤、地理、货币平砝与历史人物立场必须经得起细推；人物各有所求、绝不降智凑剧情。允许按《晚明》式渐进工业化合理提前科技（精盐精糖、玻璃香皂、颗粒火药、焦炭炼铁、早代燧发枪直至卷六矿用蒸汽机雏形），但必须写清找匠人、烧银子、试错与供应链成本，绝不一键玄幻。\n' +
   '· 魂（榴弹怕水之诙谐欢乐）：写活鲜活群像与冷幽默反差！一本正经拿算盘解构荒唐世道，用精准市井损话、底层小聪明、一本正经的护短反差与“别人以为你在装逼、其实你真在抠两钱银子”的错位制造天然笑点；禁止低俗玩梗与尬笑段子。\n' +
   '· 肉（贼道三痴之烟火生活）：吃食、粗茶、油灯、湿衣、行会潜规则、穷人米缸与官场人情冷暖都要落到具体物件和动作上，写完有热气、有余味、有风骨。\n' +
-  '· 劲（番茄爆款之爽感节奏）：开场直切动作/冲突/算珠声，每300—500字有信息增量或情绪波动，每次金融/科技操盘必配一句“买菜大妈都能听懂”的大白话比喻；核心仇敌必走“写入朱批黑账簿 → 摸清死穴 → 当众公开清算 → 朱笔划红勾”闭环，章末落强钩子不喊口号。\n' +
-  '· 主角红线：崔源前世为华尔街+地下钱庄金融并购巨子，心理如磐石、杀伐果断、外冷内护短，腰悬包铜边乌木小算盘、袖藏朱批黑账簿（绝不写成懦弱发抖的小职员！）；李素商1610年生，冷、感情被折算、看人付钱手抖不抖、从不撒谎（卷一12—15岁严禁违和早恋，卷一第80—84章方才登场）。';
+  '· 劲（番茄爆款之爽感节奏）：消息、钱、人和险情要转得快，隔几百字就有一笔新账或新麻烦，章尾让人想点下一章——但意思是靠事本身，不是靠旁白出来讲“钩子”“爽点”“局面”。\n' +
+  '· 主角红线：崔源前世为华尔街+地下钱庄金融并购巨子，心理如磐石、杀伐果断、外冷内护短，腰悬包铜边乌木小算盘、袖藏朱批黑账簿（绝不写成懦弱发抖的小职员！）；他绝非清账圣人：账权到手必做两套账（明账给东家、暗账记实加自肥——私盐抽成、暗佣茶银、虚报损耗、暗股对分是常规操作，不写成被逼或道德挣扎；唯一底线是不坑替自己卖命的弟兄）。李素商1610年生，冷、感情被折算、看人付钱手抖不抖、从不撒谎（卷一12—15岁严禁违和早恋，卷一第80—84章方才登场）。';
 
 function systemBase(project) {
   return (
@@ -77,7 +79,7 @@ function systemBase(project) {
     '\n' +
     STYLE_DNA +
     '\n【全库资料铁律（严禁乱造）】\n' +
-    '1. 必须严格串联并遵守下方上下文里的全部资料（本章细纲与写作思路、上一章结尾、出场人物卡、世界观、资料库联想考据、伏笔、史实与故事时间线、记忆库）。\n' +
+    '1. 必须严格串联并遵守下方上下文里的全部资料（本章细纲、写作包、上一章结尾、出场人物卡、世界观、资料库联想考据、伏笔、史实与故事时间线、记忆库）。\n' +
     '2. 人物姓名、年龄、身份、阵营、关系、出场状态（在场/离场/死亡）及首次登场章节严格以数据库为准：禁止凭空乱造重要新人物，禁止让离场/死亡/未到登场章次的人物强行提前现身。\n' +
     '3. 历史年份、官职、地理、物价、金融规则与《晚明》式渐进科技树严格对照世界观与资料库；严禁出现无烟火药、机枪、电力电报、内燃机等超代差科幻。\n' +
     '4. 剧情严密承接上一章与细纲，不越过下一章预定节点；伏笔未到回收章节绝不提前揭晓。\n' +
@@ -88,10 +90,20 @@ function systemBase(project) {
     '· **跨章小事实零漂移**：提及前章赚到的钱、欠的债、物件来历与时间节点时，必须严格对齐「硬事实清单」与上章快照，严禁张冠李戴（如把码头代写家书得14文错写成书局抄书）。\n' +
     '· **纯净正文与年代死线**：禁止混入任何 `**`/`###` Markdown 符号或英文单词；严禁提前出现未铸钱币或未生人物（如天启二年禁写宽永通宝、郑成功）。\n' +
     '【可读性与对白铁律】\n' +
-    '5. **先写顺、再写爽、再写趣**：因果链清楚（上一件事为何引起下一件事），时间、地点、钱数、物品归属、“谁知道什么”前后严丝合缝。\n' +
+    '5. **先写顺、再写趣**：因果链清楚（上一件事为何引起下一件事），时间、地点、钱数、物品归属、“谁知道什么”前后严丝合缝。\n' +
     '6. **对白必须说人话、有火花、能接茬**：上一句在问/逼/藏/损什么，下一句直接接住、顶回、讨价还价或冷幽默反将一军——读者一眼听懂！**严禁**为了装深沉写成答非所问的哑谜句。\n' +
-    '7. **去 AI 味**：严禁“深吸一口气”“倒吸一口凉气”“眼神一凛”“嘴角勾起一抹冷笑”“空气仿佛凝固”“难以言喻”“一切才刚刚开始”；心理描写点到为止（一般≤3行），多用动作、算盘拨珠、朱批、器物和活人对话。古代对白禁用现代商业/互联网黑话（集团/公司/股权/CEO/报表/现金流/KPI等换成字号、股分、财副、账册、头寸、考成）。\n' +
-    '8. **每场有变化、结尾落得准**：每场戏让信息、钱、关系、笑点或危险至少变一样；收尾落在具体动作/画面/一句短话上，绝不喊口号或自我升华。'
+    '7. **去 AI 味（最高优先级，违反即算硬伤）**：\n' +
+    '  · 只用具体名词和动作（算盘珠、铜钱、桐油味、草鞋底盐霜、屋檐滴水），**不写抽象形容词和空泛心理**（气氛凝重、空气仿佛凝固、一股寒意、五味杂陈、某种说不出的感觉）；看不见摸不着的东西不要写。\n' +
+    '  · 主角“他/她”做主语连续不超过两个短句；之后换人名、换动作或换视角（“崔源”“赵虎”“老周”）。\n' +
+    '  · 短句长句交错：动作、对话短段；场面、铺陈长段（40—80 字）；**不要整章都是短段**，也不要整章都是长段。\n' +
+    '  · 对话口语化、带方言/行话/市井损话；每句对话都要接住上一句，不得各说各话。\n' +
+    '  · 章末落在具体动作、物件或一句短话上，**禁止总结、升华、预告“一切才刚开始”**。\n' +
+    '  · 严禁套话：深吸一口气/眼神一凛/嘴角勾起一抹冷笑/空气仿佛凝固/难以言喻/不由自主/赫然/只见/仿佛/似乎/某种/仿佛整个世界/这一刹那/下一秒。\n' +
+    '  · 破折号全章≤2处；“不是…而是…”全章≤1处；不要写等长短句排比。\n' +
+    '  · 每章对话（引号内文字）占全章字数的 25%—45%，对话是推动戏的主体，不是叙述的装饰。\n' +
+    '  · 文风样本（见写作包「文风锚点」）只用来校准手感，**禁止抄其中的句子、人名、物件和情节**。\n' +
+    '  · 古代对白禁用现代商业/互联网黑话（集团/公司/股权/CEO/报表/现金流/KPI等换成字号、股分、财副、账册、头寸、考成）。\n' +
+    '8. **每场戏要转一点**：信息、钱、关系、危险、消息至少变一样；收尾落在具体动作/画面/一句短话上，绝不喊口号或自我升华。'
   );
 }
 
@@ -119,7 +131,7 @@ aiProjectRouter.post(
       .select('title summary content')
       .sort({ order: -1, createdAt: -1 });
     const prevSig = prevDoc ? String(prevDoc.content || '').slice(-300) + '|' + String(prevDoc.summary || '') : '';
-    const planHash = sha1Short(`p3|${chDoc.title}|${chDoc.summary || ''}|${prevSig}|${withLib ? 'full' : 'compact'}`);
+    const planHash = sha1Short(`p4|${chDoc.title}|${chDoc.summary || ''}|${prevSig}|${withLib ? 'full' : 'compact'}`);
 
     if (!body.force && !extra && chDoc.writingPlan && chDoc.writingPlanHash === planHash) {
       return res.json({
@@ -157,29 +169,30 @@ aiProjectRouter.post(
         : '') +
       (extra ? `\n作者特别要求（必须体现进思路）：\n${extra}\n` : '') +
       `\n请严格依据「章节写作包」里的本章细纲、上一章结尾原文、出场人物卡与相关设定，输出一份可直接照着写 2500—3000 字正文的【分场写作思路】（600—900 字，纯文本；不要逐字复述细纲原文，不要添加细纲与写作包里没有的关键物件/设定作为转折）：\n` +
-      `一、本章硬事实（逐条列死，4—6 条，每条一句话）：①时间/地点/距关键节点倒计时；②钱数与换算（严格照抄写作包，不新造）；③**各角色权限边界（谁管哪口锅、谁管不到什么，防商官串台）**；④**若本章有算账/考校/拆假账/做局戏，必须提前在此把全部题目数字和验算等式写死核平**；⑤关键人物状态与“谁知道什么”、本章结束局面变化。\n` +
-      `二、分场（3—4 场；每场都要让局面发生变化，禁止按字数切段）：\n` +
+      `一、本章硬事实（逐条列死，4—6 条，每条一句话）：①时间/地点/距关键节点倒计时；②钱数与换算（金额一律照抄写作包已有数字，不新造、不补出“几两三钱几分”的零碎数字）；③**各角色权限边界（谁管哪口锅、谁管不到什么，防商官串台）**；④**若本章有算账/考校/拆假账/做局戏，必须提前在此把全部题目数字和验算等式写死核平**；⑤关键人物状态与“谁知道什么”、本章结束时哪些事变了（只写具体的事：谁拿到什么、谁知道了什么、谁被扣了什么）。\n` +
+    `   注意：这份思路是给你自己看的施工图，不要出现“局面变化”“爽点”“钩子”“读者”“番茄”这类词；正文写作时同样禁止出现。\n` +
+      `二、分场（3—4 场；每场必须让具体的事往前走一步）：\n` +
       `  第1场｜地点·时间：……\n` +
-      `    · 当场目标（谁想要什么，具体到动作/一句话）：……\n` +
-      `    · 阻力（谁/什么拦着，为什么不能轻易拿到）：……\n` +
-      `    · 转折（局面怎么变：信息/钱/关系/危险/时间至少变一样）：……\n` +
-      `    · 收尾落点（这场结束时的新问题或代价）：……\n` +
-      `    · 爽点与趣味点（本场用什么大白话比喻/算账反杀/冷幽默反差/市井烟火留住读者）：……\n` +
-      `    · 对白要点（谁对谁说；他真正想藏/想套/想怼什么；哪一句最机灵带劲）：……\n` +
+      `    · 本场要办成的事（谁想干什么，具体到动作或一句话）：……\n` +
+      `    · 谁或什么在拦着，为什么不能容易得手：……\n` +
+      `    · 本场结束时什么东西变了（谁得了/失了钱物、谁知道了什么、关系或危险怎么变——只写具体的，不写“局面变化”四个字）：……\n` +
+      `    · 这一场停在哪里：……\n` +
+      `    · 本场那句最出彩的话或最脏/最冷的细节（市井损话/冷幽默反差/烟火气）：……\n` +
+      `    · 谁对谁说什么（他真正想藏/想套/想怼什么；哪一句最机灵带劲）：……\n` +
       `  （第2、3、4场同格式）\n` +
-      `三、全章收尾：必须落在本章细纲写明的「钩子」上——写出具体收束画面（谁、在哪、刚发生什么、最后一句或最后一个动作），让番茄读者忍不住点下一章。\n` +
-      `四、避坑（最多 4 条）：明确点出本章最易出现的权限串台、跳题空算/笔数错、人物超人速记、跨章小事实混淆（如钱财来源）、干瘪白开水或木头人对白。\n` +
+      `三、全章收尾：必须落在本章细纲里写明的那句收束（钩子）上——写出具体收束画面（谁、在哪、刚发生什么、最后一句或最后一个动作）。\n` +
+      `四、避坑（最多 4 条）：明确点出本章最易出现的权限串台、跳题空算/笔数错、人物超人速记、跨章小事实混淆（如钱财来源）、木头人对白，以及最易犯的网文 AI 腔：空泛心理、短段齐刷刷、章末升华、“他”字连用。\n` +
       `直接输出上述四部分纯文本，不要客套话，不要 markdown 标题符号。`;
 
     const ctxLabel = withLib ? '全库资料与长期记忆（全量上下文）' : '章节写作包（仅本章所需）';
     const system = `${systemBase(p)}\n\n## 写作约定（必须遵守）\n${conventions}\n\n## ${ctxLabel}（约 ${countWords(ctx)} 字）\n${ctx}`;
     const out = await chat({
-      model: aiModels().plan,
+      model: aiModels().chat,
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: taskBlock },
       ],
-      temperature: 0.35,
+      temperature: 0.65,
       maxTokens: 2800,
       timeoutMs: 120000,
     });
@@ -263,14 +276,15 @@ aiProjectRouter.post(
         (ch && ch.summary ? `\n本章细纲：\n${ch.summary}\n` : '') +
         (writingPlan ? `\n本章写作思路（按此分场推进，已完成的部分勿重复）：\n${writingPlan}\n` : '') +
         `\n请${tail ? '紧接正文' : '从本章开头'}续写约 ${targetWords} 字（约一场戏）：\n` +
-        `1. 这场要有一个当场目标、一个阻力、一次局面变化（信息/钱/关系/危险/时间至少变一样）；\n` +
+        `1. 这场要办成一件事：谁想干什么、谁或什么在拦、结束时什么东西变了（钱物/信息/关系/危险，至少变一样）；\n` +
         `2. 对白必须直接接茬、说人话、有市井机锋或冷幽默反差；主要人物口吻一眼分得开，绝不写木头人对话；\n` +
-        `3. 兼顾七月新番的严谨因果与贼道三痴的生活烟火（吃食/铜钱/手艺/行规），有金融操盘必附一句大白话比喻；\n` +
+        `3. 吃食、铜钱、手艺、行规要落到具体物件上；金融/算账操盘用大白话比方的**同时**照样把数字摆清楚；\n` +
         `4. 钱数、期限、时辰、谁知道什么必须和上文一致；\n` +
-        `5. 不要复述细纲原句，不要写标题/序号/Markdown，不要总结全章，不要在非收尾处强行落钩子。\n` +
+        `5. 只写看得见、摸得着的东西：不写气氛凝重、空气凝固、一股寒意、五味杂陈这类空泛词；不写“这一幕仿佛……”式旁白；主角“他”做主语最多连用两个短句；破折号全段≤1处；“不是…而是…”不出现；\n` +
+        `6. 不要复述细纲原句，不要写标题/序号/Markdown，不要总结全章，不要在非收尾处收束全章；章末不要升华，不要写“一切才刚刚开始”，只落在一个具体动作、一件东西或一句短话上。\n` +
         `直接输出小说正文，段落之间空一行。` +
         (instruction ? `\n作者额外要求（最高优先级）：${instruction}` : '');
-      temperature = 0.78;
+      temperature = 0.9;
       maxTokens = Math.min(8192, Math.max(2400, Math.round(targetWords * 2.2)));
     } else if (task === 'fromSummary') {
       const hasDraft = !!content.trim();
@@ -286,14 +300,21 @@ aiProjectRouter.post(
         (writingPlan ? `\n本章写作思路（严格按它的分场与收尾落点展开）：\n${writingPlan}\n` : '') +
         draftBlock +
         `\n【整章写作要求】\n` +
-        `1. 按写作思路的分场顺序写（3—4 场，每场都是“当场目标 → 阻力 → 转折（局面至少变一样）→ 新问题/代价”）；因果链清楚，不瞬移、不跳跃。\n` +
-        `2. 篇幅以把戏演透为准：不要为凑字写无冲突的环境、动作细节；也不要在 2000 字就草草收尾。\n` +
-        `3. 对白与趣味：先说人话、直接接住上一句的问/逼/藏，融进“榴弹怕水式冷幽默反差”和“贼道三痴式市井烟火”（吃食、手艺、穷人算盘、损友互怼），严禁答非所问的哑谜与木头人对话！\n` +
-        `4. 爽点与严谨并行：金融/科技操盘必用一句大白话比喻翻译给读者看，仇敌清算利落痛快；钱数、物价、期限、时辰、人物状态、谁知道什么必须与细纲、上一章事实快照和上一章结尾完全一致，绝不乱编数字。\n` +
-        `5. 全章最后落在本章细纲写明的“钩子”上（具体画面/动作/一句短话），自然收住、期待感拉满；不喊口号、不总结升华。\n` +
+        `1. 按写作思路的分场顺序写（3—4 场），每场都要让具体的事往前走一步（谁想干什么 → 谁或什么在拦 → 结束时谁得了/失了钱物、知道了什么、关系或危险怎么变）；因果链清楚，不瞬移、不跳跃。\n` +
+        `2. 篇幅以把戏演透为准：该长的场面铺开写（40—80 字一段），该利落的动作短句收住；不要为凑字写无冲突的环境细节，也不要在 2000 字就草草收尾。\n` +
+        `3. 对白占全章 25%—45%：先说人话，直接接住上一句的问/逼/藏，融进市井损话、冷幽默反差和烟火气（吃食、手艺、穷人算盘、损友互怼），严禁答非所问的哑谜与木头人对话。\n` +
+        `4. 算账/做局戏：必须逐笔写出真实可验算的数字再给结论（严禁“报了一串数字”后直接蹦答案）；每个数字都要有参照物（“三十两，够五口人吃半年”）。钱数、物价、期限、时辰、人物状态、谁知道什么必须与细纲、上一章事实快照和上一章结尾完全一致，绝不乱编数字。\n` +
+        `5. **去 AI 味硬规则**：\n` +
+        `   - 只写能看见、听见、摸到、闻到的东西（铜钱声、桐油味、雨滴砸瓦盆）；不写“气氛”“空气仿佛凝固”“一股寒意”“五味杂陈”“仿佛”“似乎”“某种”“几不可察”这类空泛词；心理活动改成动作或一句话。\n` +
+        `   - **全章比喻（“像/好像/仿佛/如同/似的”打比方）最多 1 处**；凡是“像绷紧的弓弦/像泼豆子/冷得像石头/白得像纸”这类比喻一律不用，改成白描动作或实物（“虎口青筋鼓起”“脸没了血色”“唇皮发白”）；“X不接那句”的说明腔也不要写。\n` +
+        `   - 主角“他/她”做主语最多连用两个短句，之后换人名、换动作或换人视角。\n` +
+        `   - 段落长短交错，不要整章都是三四十字的短段。\n` +
+        `   - 破折号全章≤2处；“不是…而是…”全章≤1处；不写等长短句排比。\n` +
+        `   - 章末落在细纲写明的那句收束上（具体画面/动作/一句短话）；不喊口号、不总结升华、不写“一切才刚刚开始”。\n` +
+        `   - 可参考写作包「文风锚点」的句长比例和手感，但**禁止抄其中任何句子、人名、物件和情节**。\n` +
         `6. 格式纯净：直接输出完整小说正文，段间空行，不要任何章节标题、小节编号、解释说明或 Markdown 标记。` +
         (instruction ? `\n\n【作者特别要求（最高优先级，务必落实）】\n${instruction}` : '');
-      temperature = 0.78;
+      temperature = 0.9;
       maxTokens = Math.min(8192, Math.max(5800, Math.round(targetWords * 2.4)));
     } else if (task === 'polish') {
       const src = selection || content;
@@ -302,12 +323,16 @@ aiProjectRouter.post(
       taskBlock =
         `【任务：润色去 AI 味（不伤逻辑、不改对白因果）】\n下面是要润色的文字${selection ? '（章节节选）' : '（整章正文）'}：\n` +
         `<<<原文开始>>>\n${clipped}\n<<<原文结束>>>\n\n` +
-        `请按「七月新番之严谨 × 榴弹怕水之冷幽默鲜活 × 贼道三痴之市井烟火 × 番茄爆款爽感」精修润色：\n` +
-        `1. 彻底清除 AI 味套话、现代商业黑话、生硬总结句与重复小动作，压缩超过三行的心理独白为动作或对白；\n` +
-        `2. **绝不把文章改干瘪！** 遇到呆板平淡的对话或说教，顺手添出符合身份的机灵接茬、冷幽默反差、算盘比喻或具体吃食/器物烟火细节，让人物活起来、爽感更利落；\n` +
-        `3. 严禁改变情节、数字、人物状态与对话因果关系。直接输出润色后的正文，不要解释、不要标题。` +
+        `请按「七月新番之严谨 × 榴弹怕水之冷幽默鲜活 × 贼道三痴之市井烟火 × 番茄快节奏」精修润色：\n` +
+        `1. 彻底清除 AI 套话（深吸一口气/眼神一凛/嘴角勾起/空气仿佛凝固/难以言喻/不由自主/赫然/只见/仿佛/似乎/某种）；\n` +
+        `2. 把空泛心理与抽象比喻（气氛凝重、一股寒意、五味杂陈、说不出什么感觉）换成具体动作、物件或一句带味道的话；\n` +
+        `3. 主角“他/她”做主语连用过多的段落，改换成人名、动作或换人视角；\n` +
+        `4. 破折号全章压到 2 处以内；“不是…而是…”压到 1 处以内；等长短句排比拆开，长段短段交错；\n` +
+        `5. 章末若在总结、升华、预告未来，改成本章事件本身停在一个具体动作、一件东西或一句短话上；\n` +
+        `6. **绝不把文章改干瘪！** 遇到呆板平淡的对话或说教，顺手添出符合身份的机灵接茬、冷幽默反差、算盘比喻或具体吃食/器物烟火细节，让人物活起来；\n` +
+        `7. 严禁改变情节、数字、人物状态与对话因果关系。直接输出润色后的正文，不要解释、不要标题。` +
         (instruction ? `\n额外要求：${instruction}` : '');
-      temperature = 0.68;
+      temperature = 0.8;
       maxTokens = Math.min(8192, Math.round(countWords(clipped) * 2.2) + 400);
     } else if (task === 'check') {
       const bodyText = content.length > 10000 ? content.slice(0, 10000) : content;
@@ -337,16 +362,56 @@ aiProjectRouter.post(
     const writeCtxForReview = useFull ? buildWriteContext(p.toJSON(), data, { chapterId: ch ? ch.id : '', extraText: instruction }) : ctx;
 
     // 通用收尾：代码硬校验 + 可选低温度审稿门禁 + 存在硬伤自动外科修稿
+    const styleProfile = buildStyleProfile(data.chapters, { excludeId: ch ? ch.id : '' });
+
     async function finalizeWithGate(rawText, usageAcc) {
       let text = String(rawText || '').trim();
       const lintBefore = runDeterministicLint(text);
+      let aiFlavor = text ? detectAiFlavor(text, styleProfile) : null;
       if (!autoReview || !text) {
-        return { content: text, lint: lintBefore, review: null, repaired: false };
+        return { content: text, lint: lintBefore, review: null, repaired: false, aiFlavor };
       }
+      // AI 味超阈值：先整体润一遍去 AI 味（不改情节与数字），再进审稿门禁
+      if (aiFlavor && aiFlavor.score < 90) {
+        try {
+          const aiFixTask =
+            `【任务：去 AI 味重写（只改腔调，不改情节、数字、人物状态与对话因果）】\n` +
+            `下面是一章小说初稿，AI 味体检 ${aiFlavor.score} 分（低于 90 分）。请把它改得像人写的网文：\n` +
+            `1. 清除套话（深吸一口气/眼神一凛/嘴角勾起/空气仿佛凝固/难以言喻/不由自主/赫然/只见/仿佛/似乎/某种）；\n` +
+            `2. 空泛心理、抽象比喻改成具体动作、物件或一句带味道的话；\n` +
+            `3. 主角“他/她”做主语过多处改换人名、动作或换人视角；\n` +
+            `4. 破折号压到全章 2 处以内；“不是…而是…”压到 1 处以内；长短段交错；\n` +
+            `5. 章末若在升华/预告，改成本章事件本身停在一个具体动作、一件东西或一句短话上；\n` +
+            `6. 严禁改变情节顺序、金额、日期、人物状态与对话因果，严禁缩水删段（字数不少于原文 90%）。\n` +
+            `原文：\n<<<原文开始>>>\n${text.slice(0, 12000)}\n<<<原文结束>>>\n` +
+            `直接输出改好后的完整正文，段间空行，不要任何解释。`;
+          const fixedOut = await chat({
+            messages: [
+              { role: 'system', content: system + '\n\n【本轮额外身份：去 AI 腔专业改稿人】只做语言与节奏改造，绝不改剧情、数字、人物状态、对话因果；保留原文的对话密度和细节，不删段、不缩水。' },
+              { role: 'user', content: aiFixTask },
+            ],
+            temperature: 0.72,
+            maxTokens: Math.min(8192, Math.max(2400, Math.round(countWords(text) * 2.1) + 400)),
+            timeoutMs: 240000,
+          });
+          const fixedText = String(fixedOut.content || '').trim();
+          if (fixedOut.usage) {
+            for (const k of ['prompt_tokens', 'completion_tokens', 'total_tokens']) usageAcc[k] += Number(fixedOut.usage[k] || 0);
+          }
+          if (fixedText && countWords(fixedText) >= countWords(text) * 0.82) {
+            text = fixedText;
+            aiFlavor = detectAiFlavor(text, styleProfile);
+            repaired = true;
+          }
+        } catch (e) {
+          // 去AI味重写失败不阻断，沿用原稿；下方审稿门禁仍会标 ai_flavor 问题
+        }
+      }
+      const lintBeforeReview = runDeterministicLint(text);
       let review = null;
       let repaired = false;
       try {
-        review = await reviewChapterDraft({ project: p.toJSON(), ch, writeContext: writeCtxForReview, plan: writingPlan, draft: text, lintReport: lintBefore });
+        review = await reviewChapterDraft({ project: p.toJSON(), ch, writeContext: writeCtxForReview, plan: writingPlan, draft: text, lintReport: lintBeforeReview });
         if (review.usage) {
           for (const k of ['prompt_tokens', 'completion_tokens', 'total_tokens']) usageAcc[k] += Number(review.usage[k] || 0);
         }
@@ -365,9 +430,10 @@ aiProjectRouter.post(
           }
         }
       } catch (e) {
-        review = { score: null, passed: null, error: e.message || '审稿门禁暂不可用', issues: [], lint: lintBefore };
+        review = { score: null, passed: null, error: e.message || '审稿门禁暂不可用', issues: [], lint: lintBeforeReview };
       }
-      return { content: text, lint: repaired && review.lintAfter ? review.lintAfter : lintBefore, review, repaired };
+      aiFlavor = text ? detectAiFlavor(text, styleProfile) : aiFlavor;
+      return { content: text, lint: repaired && review.lintAfter ? review.lintAfter : lintBeforeReview, review, repaired, aiFlavor };
     }
 
     // ---- 从零写整章（fromSummary 且本章无草稿）：分场顺序生成 + 场间状态交接卡 ----
@@ -414,21 +480,22 @@ aiProjectRouter.post(
             : `\n（本章尚未落笔，从第 1 场开头写起。）\n`) +
           `\n【本次只写第 ${i + 1} 场的正文】硬性要求：\n` +
           `1. 字数严格控制在 ${lo}—${hi} 字（不得超出 ${hi + 60} 字，宁可短）；只写这一场，禁止写标题、场次编号、“第X场”字样，禁止重复段落或回头重述已写内容，不要任何解释。\n` +
-          `2. 因果连贯：这一场必须承接上一场交接卡的位置、时间、门/物状态，有“当场目标 → 阻力 → 局面变化 → 新问题/代价”。\n` +
-          `3. 对白与趣味：先说人话、直接接茬、带点市井机锋或冷幽默反差；让人物活色生香，兼顾七月新番之严谨与贼道三痴之烟火气，金融算计附一句大白话比喻。\n` +
+          `2. 因果连贯：这一场必须承接上一场交接卡的位置、时间、门/物状态，做到：谁想干什么 → 谁或什么拦着 → 结束时谁得了/失了钱物、知道了什么、关系或危险怎么变。\n` +
+          `3. 对白与趣味：先说人话、直接接茬、带点市井机锋或冷幽默反差；让人物活色生香，兼顾七月新番之严谨与贼道三痴之烟火气，场面铺开写（40—80 字的段）与短促动作段交错；金融算计附一句大白话比喻，同时把数字摆清。\n` +
           `4. 细节只用来制造压力、反差、笑点或人物味道；不要重复交接卡里已禁止的动作；不要用环境流水账凑字数。\n` +
           `5. 钱数、物价、期限、时辰、人物状态、谁知道什么，必须与细纲、交接卡和已写正文完全一致；细纲没写的精确数字不要新造，更不要心算错。\n` +
+          `6. **去 AI 味硬规则**：只写能看见、听见、摸到、闻到的（雨点砸瓦盆、算珠响、草鞋底盐霜），不写“气氛凝重/空气仿佛凝固/一股寒意/五味杂陈/仿佛/似乎/某种/几不可察/嘴角几不可见”这类空泛词；主角“他/她”做主语最多连用两个短句，之后换人名或换动作；不写等长短句排比；**这一场不准用比喻**（“像/好像/仿佛/如同/似的”打比方一律不要；“像绷紧的弓弦”“像泼豆子”“冷得像石头”更是禁用），改成白描动作或实物；破折号这一场最多 1 处；“不是…而是…”不出现；心理活动改成动作或一句短话；对话必须直接接住上一句，不要先来一句“X不接那句，说……”的说明腔；不抄写作包「文风锚点」里的任何句子；引号里的对话至少占本场 1/3（对话是主体，不是叙述的装饰），对话要带方言味、市井味、损话或行话。\n` +
           (isLast
-            ? `6. 这是全章最后一场：落在本章细纲写明的“钩子”上（具体画面/动作/一句短话），自然收住、期待感拉满；不喊口号、不总结升华。\n`
-            : `6. 这是中途场次：收在一个自然的小转折或新问题上即可，禁止提前写掉后面场次的情节，也不要提前落全章最后的钩子。\n`) +
-          `7. 直接输出小说正文，段落之间空一行；不写“本章完”。` +
+            ? `7. 这是全章最后一场：落在本章细纲写明的那句收束上（具体画面/动作/一句短话），自然停住；不喊口号、不总结升华、不写“一切才刚刚开始”。\n`
+            : `7. 这是中途场次：停在一个自然的小转折或新麻烦上即可，禁止提前写掉后面场次的情节，也不要提前收全章。\n`) +
+          `8. 直接输出小说正文，段落之间空一行；不写“本章完”。` +
           (instruction ? `\n\n作者特别要求（最高优先级）：\n${instruction}` : '');
         const out = await chat({
           messages: [
             { role: 'system', content: system },
             { role: 'user', content: sceneTask },
           ],
-          temperature: 0.78,
+          temperature: 0.9,
           maxTokens: Math.min(2600, Math.max(850, Math.round(goal * 1.45) + 120)),
           timeoutMs: 240000,
         });
@@ -452,7 +519,9 @@ aiProjectRouter.post(
         }
       }
       const joined = (oneScene && hadPrior ? parts.slice(1) : parts).join('\n\n');
-      const gated = oneScene ? { content: joined, lint: runDeterministicLint(joined), review: null, repaired: false } : await finalizeWithGate(joined, usage);
+      const gated = oneScene
+        ? { content: joined, lint: runDeterministicLint(joined), review: null, repaired: false, aiFlavor: joined ? detectAiFlavor(joined, styleProfile) : null }
+        : await finalizeWithGate(joined, usage);
       return res.json({
         content: gated.content,
         usage,
@@ -468,6 +537,48 @@ aiProjectRouter.post(
         lint: gated.lint,
         review: gated.review,
         repaired: gated.repaired,
+        aiFlavor: gated.aiFlavor,
+        contextMode: useFull ? 'full' : 'compact',
+      });
+    }
+
+    // 专门模式：task='free' 且 body.aiFlavor==='rewrite'（或 task='polish' 且只去AI味）→ 去AI味重写
+    const aiFlavorRewrite = body.aiFlavor === 'rewrite' && (task === 'polish' || task === 'free') && (selection || content).trim();
+    if (aiFlavorRewrite) {
+      const src = (selection || content).trim().slice(0, 12000);
+      const nowLint = runDeterministicLint(src);
+      const before = detectAiFlavor(src, buildStyleProfile(data.chapters, { excludeId: ch ? ch.id : '' }));
+      const rewriteTask = (taskBlock || '') +
+        `\n\n【额外要求：这是纯粹的“去 AI 味重写”】原稿体检 ${before ? before.score : '—'} 分（${before ? before.verdict : ''}）。请逐段重写语言，保住全部情节/数字/人物状态/对话因果与字数（不少于原文 85%），按上方「去 AI 味」规则与写作包「文风锚点」的手感改，直接输出改好的完整正文。`;
+      const out = await chat({
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: rewriteTask },
+        ],
+        temperature: 0.72,
+        maxTokens: Math.min(8192, Math.max(2400, Math.round(countWords(src) * 2.2) + 400)),
+        timeoutMs: 240000,
+      });
+      const usage = {
+        prompt_tokens: Number((out.usage && out.usage.prompt_tokens) || 0),
+        completion_tokens: Number((out.usage && out.usage.completion_tokens) || 0),
+        total_tokens: Number((out.usage && out.usage.total_tokens) || 0),
+      };
+      const fixedText = String(out.content || '').trim();
+      const after = fixedText ? detectAiFlavor(fixedText, buildStyleProfile(data.chapters, { excludeId: ch ? ch.id : '' })) : null;
+      return res.json({
+        content: fixedText,
+        usage,
+        model: out.model,
+        task,
+        chapterId: ch ? ch.id : '',
+        contextWords: countWords(ctx),
+        sources,
+        lint: fixedText ? runDeterministicLint(fixedText) : nowLint,
+        review: null,
+        repaired: false,
+        aiFlavor: after,
+        aiFlavorBefore: before,
         contextMode: useFull ? 'full' : 'compact',
       });
     }
@@ -499,6 +610,7 @@ aiProjectRouter.post(
       lint: gated.lint,
       review: gated.review,
       repaired: gated.repaired,
+      aiFlavor: gated.aiFlavor,
       contextMode: useFull ? 'full' : 'compact',
     });
   })
@@ -555,11 +667,13 @@ aiProjectRouter.post(
       }
     }
 
+    const finalText = repaired && repairedContent ? repairedContent : draft;
     res.json({
       ok: true,
       chapterId,
       review,
       lint: repaired && review.lintAfter ? review.lintAfter : lint,
+      aiFlavor: detectAiFlavor(finalText, buildStyleProfile(data.chapters, { excludeId: chapterId })),
       repaired,
       repairedContent,
       usage,

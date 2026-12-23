@@ -626,6 +626,38 @@ export function buildWriteContext(project, data, { chapterId = '', extraText = '
     out.push('- 【代码预计算核对】', ...arithmeticHints.map((h) => `  · ${h}`));
   }
 
+  /* 文风锚点：从本书已写章节抽 5 段做句长/比例参照（不指章节名、打乱拼接，只供模仿手感，禁止抄句子） */
+  const styled = (chapters || []).filter((c) => c && String(c.id) !== String(chapterId) && countWords(c.content || '') >= 800);
+  if (styled.length) {
+    const all = styled.map((c) => String(c.content || '')).join('\n\n');
+    const sents = all.split(/[。！？\n]+/).map((x) => x.replace(/\s/g, '')).filter((x) => x.length >= 4);
+    const cuts = [12, 20, 30, 45];
+    const hist = [0, 0, 0, 0, 0];
+    for (const x of sents) {
+      let i = 0;
+      while (i < cuts.length && x.length >= cuts[i]) i++;
+      hist[i]++;
+    }
+    const n = sents.length || 1;
+    const pct = hist.map((x) => Math.round((x / n) * 100));
+    const paras = all.split(/\n+/).map((x) => x.trim()).filter((x) => x.length >= 16 && x.length <= 180);
+    const picked = [];
+    for (let k = 0; k < 5 && paras.length; k++) {
+      const idx = Math.floor(((k + 0.5) * paras.length) / 5) % paras.length;
+      picked.push(paras[idx]);
+    }
+    let exemplar = picked.join('\n\n');
+    if (exemplar.length > 1100) exemplar = exemplar.slice(0, 1100).replace(/[^。！？\n]*$/, '');
+    out.push(
+      '',
+      '## 文风锚点（取自本书已写章节的真实文段；只学手感，禁止抄其中任何句子、人名、物件和情节）',
+      `- 句长参照：短句(≤11字) ${pct[0]}% · 11—19字 ${pct[1]}% · 20—29字 ${pct[2]}% · 30—44字 ${pct[3]}% · ≥45字 ${pct[4]}%（约 ${styled.length} 章样本）`,
+      '<<<文风样本开始>>>',
+      exemplar,
+      '<<<文风样本结束>>>'
+    );
+  }
+
   return out.join('\n');
 }
 

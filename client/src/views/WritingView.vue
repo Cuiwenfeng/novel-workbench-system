@@ -426,6 +426,9 @@ const ai = reactive({
   // 结构化事实快照（JSON Fact Sheet）
   snapExpanded: false,
   snapBusy: false,
+  // AI 味体检
+  aiFlavor: null,
+  aiFlavorExpanded: true,
 });
 const aiResultDiffOps = computed(() => {
   if (!ai.result || !ch.value || !['fromSummary', 'polish'].includes(ai.task)) return [];
@@ -618,6 +621,7 @@ async function runAi() {
   ai.error = '';
   ai.meta = '';
   ai.review = null;
+  ai.aiFlavor = null;
   try {
     await flushNow();
     const res = await api.post(`/projects/${store.currentId}/ai/write`, {
@@ -632,13 +636,15 @@ async function runAi() {
     if (ai.plan.trim()) c.writingPlan = ai.plan.trim();
     ai.result = res.content || '';
     ai.review = res.review || null;
+    ai.aiFlavor = res.aiFlavor || null;
     ai.reviewExpanded = !!(ai.review && (!ai.review.passed || ai.review.repaired));
     if (ai.result) ai.planExpanded = false; // 生成正文后自动折叠思路，方便审阅正文
     const u = res.usage || {};
     const gateTxt = ai.review && ai.review.score != null
       ? ` · 门禁 ${ai.review.score}分${ai.review.repaired ? '（已自动修稿）' : ai.review.passed ? '（通过）' : '（有待修项）'}`
       : '';
-    ai.meta = `模型 ${res.model || 'deepseek'} · 生成 ${fmtNum(countWords(ai.result))} 字${res.scenes ? ' · 分 ' + res.scenes + ' 场' : ''}${gateTxt} · 消耗 ${fmtNum((u.prompt_tokens || 0) + (u.completion_tokens || 0))} tokens`;
+    const flavorTxt = ai.aiFlavor ? ` · AI味体检 ${ai.aiFlavor.score}分（${ai.aiFlavor.verdict}）` : '';
+    ai.meta = `模型 ${res.model || 'deepseek'} · 生成 ${fmtNum(countWords(ai.result))} 字${res.scenes ? ' · 分 ' + res.scenes + ' 场' : ''}${flavorTxt}${gateTxt} · 消耗 ${fmtNum((u.prompt_tokens || 0) + (u.completion_tokens || 0))} tokens`;
     if (!ai.result) ai.error = 'AI 没有返回内容，请重试';
   } catch (e) {
     ai.error = e.message || '生成失败';
@@ -666,6 +672,7 @@ async function runBodyReview(autoRepair = false) {
     });
     ai.review = res.review || null;
     ai.reviewExpanded = true;
+    if (res.aiFlavor) ai.aiFlavor = res.aiFlavor;
     if (res.repaired && res.repairedContent) {
       ai.result = res.repairedContent;
       store.toast(`审稿门禁已完成外科修稿（原 ${ai.review.score} 分），请审阅后写入正文`);
@@ -1621,6 +1628,25 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
               {{ ai.reviewBusy ? '修稿中…' : '✦ 按报告自动修稿' }}
             </button>
             <span v-if="ai.meta" class="hint" style="align-self: center; margin-left: 4px">{{ ai.meta }}</span>
+          </div>
+
+          <!-- AI 味体检卡（规则 + 空泛 + 文风样本比对） -->
+          <div v-if="ai.aiFlavor" class="ai-review-box" :class="{ ok: ai.aiFlavor.score >= 90, warn: ai.aiFlavor.score < 90 }">
+            <div class="ai-plan-head">
+              <span class="ap-title">
+                🧪 AI 味体检：<b>{{ ai.aiFlavor.score }} 分</b> · {{ ai.aiFlavor.verdict }}
+              </span>
+              <span class="ap-tag">规则 {{ ai.aiFlavor.ruleScore }} / 空泛 {{ ai.aiFlavor.abstractScore }}<template v-if="ai.aiFlavor.styleScore != null"> / 文风样本 {{ ai.aiFlavor.styleScore }}</template></span>
+              <div class="ap-actions">
+                <button class="btn btn-sm" @click="ai.aiFlavorExpanded = !ai.aiFlavorExpanded">{{ ai.aiFlavorExpanded ? '收起' : '展开' }}</button>
+              </div>
+            </div>
+            <div v-if="ai.aiFlavorExpanded" class="rv-body">
+              <div v-if="ai.aiFlavor.hits && ai.aiFlavor.hits.length" class="rv-lint">
+                <span v-for="(h, hi) in ai.aiFlavor.hits.slice(0, 12)" :key="hi" class="rv-pill" :class="'sev-' + h.severity">{{ h.msg }}</span>
+              </div>
+              <div v-else class="hint">未命中套话、空泛句、排比、升华句，句长分布与本书一致。</div>
+            </div>
           </div>
 
           <!-- 审稿门禁结果卡 -->

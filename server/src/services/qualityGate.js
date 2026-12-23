@@ -32,6 +32,10 @@ const AI_CLICHES = [
   '空气仿佛凝固', '气氛骤然凝固', '难以言喻', '一切才刚刚开始', '这一刻，他终于',
   '命运的齿轮', '宛如', '不由自主', '心中一紧', '心头一震', '眸色一沉',
   '瞳孔微缩', '骨节泛白', '某种意义上', '不仅是', '更是一场',
+  '眼神一沉', '目光一冷', '眼中寒光一闪', '嘴角一勾', '僵在原地', '脚步一顿',
+  '深吸了一口气', '心念电转', '火光电石', '电光火石', '说时迟那时快', '刹那间', '下一秒',
+  '脸色不由一变', '脸色骤变', '不由得', '显然', '赫然', '只见', '莫非', '难道',
+  '心中念头', '一股寒意', '一股暖流', '五味杂陈', '百感交集', '若有所思', '意味深长',
 ];
 
 const MODERN_WORDS = [
@@ -73,6 +77,205 @@ const REPEAT_PROPS = [
   { label: '叹气', re: /叹(?:了)?一口气|长叹/g, max: 2 },
   { label: '冷笑', re: /冷笑(?:一声)?/g, max: 2 },
 ];
+
+
+/* ================================================================
+ * 1b) 网文「AI 味」体检（规则维度 + 空泛度 + 句式 + 与本书文风样本比对）
+ *     只给分和证据，不做改动；用于写作完成后自查、审稿门禁与前端提示。
+ * ================================================================ */
+const GENERIC_ABSTRACT = [
+  '气氛', '空气', '时间仿佛', '仿佛', '似乎', '某种', '一切', '什么', '有些', '仿佛整个世界', '命运的',
+  '心中', '心里', '脑海', '念头', '内心深处', '一股', '一丝', '一抹', '一种', '难以', '无法形容', '说不出',
+  '清楚', '明白', '意识到', '知道', '觉得', '感觉', '似乎', '好像', '似乎', '似乎',
+];
+const ABSTRACT_NEIGHBOR = /(?:仿佛|似乎|好像|某种|说不出|无法形容|难以言喻|一切|整个|整个人|有什么东西|心里|心中|脑海|内心深处|气氛|空气里)/;
+
+function aiFlavorScan(text, sampleRuns) {
+  const src = String(text || '');
+  const hanTotal = (src.match(/[\u4e00-\u9fff]/g) || []).length || 1;
+  const hits = [];
+  const add = (severity, type, token, count, msg) => hits.push({ severity, type, token, count, msg });
+
+  // 1) 套话（与 runDeterministicLint 共用词表，但单列）
+  const seen = new Set();
+  for (const phrase of AI_CLICHES) {
+    const cnt = src.split(phrase).length - 1;
+    if (cnt > 0 && !seen.has(phrase)) {
+      seen.add(phrase);
+      add(cnt >= 2 ? 'high' : 'med', 'cliches', phrase, cnt, `AI 套话「${phrase}」×${cnt}`);
+    }
+  }
+
+  // 2) 句式：破折号解释、对仗排比、「不是…而是…」、「没有…只有…」
+  const dashExpl = (src.match(/——[^。！？\n]{1,26}/g) || []).length;
+  if (dashExpl > 2) {
+    add(dashExpl >= 6 ? 'med' : 'low', 'sentence', '破折号', dashExpl, `破折号解释句 ${dashExpl} 处（AI 爱用「——」补一刀，手写章全章通常 ≤3 处）`);
+  }
+  const contrast = (src.match(/不是[^。！？\n]{1,30}?[，]?\s*而是|没有[^。！？\n]{1,24}?[，]?\s*而是|不[是在][^。！？\n]{1,20}?，是/g) || []).length;
+  if (contrast >= 2) add(contrast >= 4 ? 'med' : 'low', 'sentence', '不是…而是', contrast, `「不是…而是…」句式 ${contrast} 处（AI 腔最爱）`);
+  const tri = (src.match(/(?:又|一边|一让|一靠|一掀|一扬|一笑)[^。！？\n]{2,16}[、，][^。！？\n]{2,16}[、，][^。！？\n]{2,16}/g) || []).length;
+  const eqComma = (src.match(/[^。！？\n]{2,10}，[^。！？\n]{2,10}，[^。！？\n]{2,10}。\n/g) || []).length;
+  if (eqComma >= 4) add('low', 'sentence', '短句排比', eqComma, `等长短句排比 ${eqComma} 处（节奏太匀即 AI 味）`);
+
+  // 3) 空泛形容词/心理句：非引号段落里出现抽象词
+  const paras = src.split(/\n+/).map((p) => p.trim()).filter((p) => p.length >= 12);
+  const narr = paras.filter((p) => !/^[“"「]/.test(p));
+  const abstractHits = narr.filter((p) => ABSTRACT_NEIGHBOR.test(p)).length;
+  const absRatio = abstractHits / Math.max(1, narr.length);
+  if (absRatio > 0.16 || abstractHits >= 12) {
+    add(absRatio > 0.28 || abstractHits >= 22 ? 'med' : 'low', 'abstract', '空泛句', abstractHits, `空泛/心理抽象句 ${abstractHits} 段（占叙事段 ${Math.round(absRatio * 100)}%，网文建议 15% 以内）`);
+  }
+
+  // 4) 连续「他/她」句（主语缺失）：引号外连续三个句子以上以同一代词起头
+  const heHe = (src.match(/(?:^|[。！？\n])\s*[他她][^。！？\n]{0,40}[。！？]/g) || []).length;
+  if (heHe >= 8) add(heHe >= 16 ? 'med' : 'low', 'subject', '他/她', heHe, `「他/她」起句 ${heHe} 次（多句连用会让读者忘了主语是谁）`);
+
+  // 5) 每段都一样短（段落长度方差过低 = 切碎切匀）
+  if (paras.length >= 30) {
+    const lens = paras.map((p) => p.length);
+    const avg = lens.reduce((a, b) => a + b, 0) / lens.length;
+    const sd = Math.sqrt(lens.reduce((a, b) => a + (b - avg) ** 2, 0) / lens.length);
+    const shortAction = paras.filter((p) => p.length <= 18 && !p.includes('“')).length / paras.length;
+    if (sd < avg * 0.62 || (avg < 50 && shortAction < 0.04)) {
+      add('med', 'rhythm', '段落等长', paras.length, `段落平均 ${Math.round(avg)} 字、长度变化太小（长短要错落：一两句的短动作段＋ 40—80 字的长段交错）`);
+    }
+  }
+
+  // 5b) 比喻/明喻堆叠：「像/如/好似 + X」「XX得像XX」
+  const simile = (src.match(/(?:像|好似|犹如|宛如|如同|活像|仿佛)[^，。！？\n]{1,14}/g) || []).length;
+  if (simile > 4) {
+    add(simile >= 8 ? 'med' : 'low', 'simile', '比喻堆叠', simile, `比喻/明喻 ${simile} 处（手写章全章 0—5 处；比喻多了就是 AI 味，改写成白描动作或实物）`);
+  }
+  // 5c) 说明腔：X不接那句/没接/沉默片刻 + 说/开口；X不说话，只……；几不可察
+  const explainTone = (src.match(/(?:不接那句|没接那句|没有接话|沉默(?:了)?(?:片刻|一瞬|两息|三息)|几不可(?:察|见|闻)|嘴角(?:微微)?(?:一动|一扯|勾|翘)|挑了挑眉|眉头一(?:皱|挑))/g) || []).length;
+  if (explainTone >= 3) {
+    add(explainTone >= 6 ? 'med' : 'low', 'tone', '说明腔', explainTone, `AI 常见说明腔/微表情 ${explainTone} 处（不接那句/沉默片刻/几不可察/嘴角微动…）`);
+  }
+
+  // 5d) 段落起笔同型：连续 4 段以上以同一个人名/代词开头
+  const headNames = paras.map((p) => { const m = p.match(/^([\u4e00-\u9fff]{2,3})(?:的|把|没|不|站|走|看|抬|伸|笑|一)/); return m ? m[1] : ''; });
+  let run = 1;
+  let maxRun = 1;
+  for (let i = 1; i < headNames.length; i++) { if (headNames[i] && headNames[i] === headNames[i - 1]) { run++; maxRun = Math.max(maxRun, run); } else run = 1; }
+  if (maxRun >= 4) add('med', 'rhythm', '段首同型', maxRun, `连续 ${maxRun} 段用同一个人名起笔（段首要有变化：动作/物件/对白/环境轮换）`);
+
+  // 6) 章末升华：最后 3 段出现总结/升华式措辞
+  const tail = paras.slice(-3).join(' ');
+  const elevate = /(?:才刚|才刚刚|才刚刚|才刚刚开始|这场|真正的|这场.*(?:开始|落下)|属于.*的.*开始|一切|命运|棋局|序幕|下一刻|然而.*[，,].*似乎|风.*吹过.*仿佛|夜色.*沉)/.test(tail);
+  if (elevate) add('med', 'elevation', '章末升华', 1, '章末出现总结/升华/预告未来式收束（应落在具体动作、物件或一句短话上）');
+
+  // 7) 与本书文风样本（已写章节）比对：句长直方图距离
+  const sampleDist = Array.isArray(sampleRuns) && sampleRuns.length ? sampleRuns : null;
+  if (sampleDist) { /* sanity: hist is a number[] */ }
+  let styleDiff = null;
+  if (sampleDist) {
+    const sents = src.split(/[。！？\n]+/).map((x) => x.replace(/\s/g, '')).filter((x) => x.length >= 4);
+    const hist = (arr) => {
+      const b = [0, 0, 0, 0, 0];
+      const cuts = [12, 20, 30, 45];
+      for (const x of arr) {
+        let i = 0;
+        while (i < cuts.length && x.length >= cuts[i]) i++;
+        b[i]++;
+      }
+      const n = arr.length || 1;
+      return b.map((x) => x / n);
+    };
+    if (sents.length >= 30) {
+      const mine = hist(sents);
+      const ref = sampleDist;
+      const d = 0.5 * mine.reduce((a, v, i) => a + Math.abs(v - Number(ref[i]) || 0), 0); // 0..1
+      styleDiff = Math.round(d * 100);
+      if (d > 0.24) {
+        add('med', 'style', '句长分布', styleDiff, `句长分布与本书已写章节偏差 ${styleDiff}%（短句比例/长句比例与手写章不同，显得不是同一支笔）`);
+      }
+    }
+  }
+
+  // 综合扣分
+  let score = 100;
+  let rulePenalty = 0;
+  const countRule = (type) => hits.filter((h) => h.type === type).reduce((a, h) => a + h.count, 0);
+  const clicheN = hits.filter((h) => h.type === 'cliches').reduce((a, h) => a + h.count, 0);
+  rulePenalty += Math.min(40, clicheN * 6);
+  for (const t of ['sentence', 'abstract', 'subject', 'rhythm', 'elevation', 'simile', 'tone']) {
+    if (hits.some((h) => h.type === t && h.severity === 'med')) rulePenalty += 8;
+    else if (hits.some((h) => h.type === t)) rulePenalty += 4;
+  }
+  const abstractScore = Math.max(0, Math.min(100, Math.round(100 - Math.max(0, absRatio - 0.12) * 260)));
+  const ruleScore = Math.max(0, 100 - rulePenalty);
+  const styleScore = styleDiff == null ? null : Math.max(0, 100 - styleDiff);
+  const parts = [ruleScore * 0.55, abstractScore * 0.25];
+  if (styleScore != null) parts.push(styleScore * 0.2);
+  const total = Math.round(parts.reduce((a, b) => a + b, 0) / (styleScore != null ? 1 : 0.8));
+  const verdict = total >= 90 ? '像人写的' : total >= 75 ? 'AI 味偏浓' : 'AI 味很浓';
+
+  return {
+    score: total,
+    verdict,
+    ruleScore,
+    abstractScore,
+    styleDiff,
+    styleScore,
+    clicheCount: clicheN,
+    abstractRatio: Math.round(absRatio * 100),
+    heCount: heHe,
+    dashCount: dashExpl,
+    hits,
+    highCount: hits.filter((h) => h.severity === 'high').length,
+    medCount: hits.filter((h) => h.severity === 'med').length,
+  };
+}
+
+// 从若干本书已写章节中抽取“文风样本”：句长直方图 + 代表性段落（打乱后拼接，不让模型照抄）
+export function buildStyleProfile(chapters, { excludeId = '', sampleChars = 1100 } = {}) {
+  const list = (chapters || [])
+    .filter((c) => c && String(c.id || '') !== String(excludeId || '') && countWords(c.content || '') >= 800)
+    .slice(-30);
+  if (!list.length) return null;
+  const all = list.map((c) => String(c.content || '')).join('\n\n');
+  const sents = all.split(/[。！？\n]+/).map((x) => x.replace(/\s/g, '')).filter((x) => x.length >= 4);
+  const cuts = [12, 20, 30, 45];
+  const hist = [0, 0, 0, 0, 0];
+  for (const x of sents) {
+    let i = 0;
+    while (i < cuts.length && x.length >= cuts[i]) i++;
+    hist[i]++;
+  }
+  const n = sents.length || 1;
+  const histPct = hist.map((x) => Math.round((x / n) * 100));
+  const paras = all.split(/\n+/).map((x) => x.trim()).filter((x) => x.length >= 16 && x.length <= 180);
+  // 确定性抽样：均匀取 5 段，分散在不同章节
+  const picked = [];
+  for (let k = 0; k < 5 && paras.length; k++) {
+    const idx = Math.floor(((k + 0.5) * paras.length) / 5) % paras.length;
+    picked.push(paras[idx]);
+  }
+  let exemplar = picked.join('\n\n');
+  if (exemplar.length > sampleChars) exemplar = exemplar.slice(0, sampleChars).replace(/[^。！？\n]*$/, '');
+  return {
+    hist,
+    histPct,
+    avgSent: Math.round(sents.reduce((a, x) => a + x.length, 0) / n),
+    shortPct: Math.round(((hist[0] + hist[1]) / n) * 100),
+    longPct: Math.round(((hist[3] + hist[4]) / n) * 100),
+    exemplar,
+    sourceCount: list.length,
+  };
+}
+
+export function detectAiFlavor(text, profile) {
+  const total = profile && Array.isArray(profile.hist) ? profile.hist.reduce((a, b) => a + b, 0) || 1 : 1;
+  return aiFlavorScan(text, profile && Array.isArray(profile.hist) ? profile.hist.map((x) => x / total) : null);
+}
+
+export function formatAiFlavor(af) {
+  if (!af) return '（无）';
+  const lines = [`- AI 味体检：${af.score} 分（${af.verdict}）｜规则 ${af.ruleScore} / 空泛 ${af.abstractScore}${af.styleScore != null ? ' / 文风样本 ' + af.styleScore : ''}`];
+  af.hits.slice(0, 12).forEach((h) => lines.push(`  · [${h.severity}/${h.type}] ${h.msg}`));
+  return lines.join('\n');
+}
+
 
 export function runDeterministicLint(text) {
   const src = String(text || '');
@@ -231,6 +434,7 @@ export async function buildSceneBridge(prevSceneText, sceneIdx, totalScenes) {
       temperature: 0.1,
       maxTokens: 600,
       json: true,
+      disableThinking: true,
       timeoutMs: 45000,
     });
     const obj = parseJsonSafe(out.content);
@@ -273,17 +477,21 @@ export async function reviewChapterDraft({ project, ch, writeContext, plan, draf
     '5）**跨章事实张冠李戴（high）**：钱从哪挣的、谁欠谁多少、日期/航程/物件归属是否严格对照写作包（如严禁把码头代写家书14文错写成书局抄书）；' +
     '6）牛头不对马嘴、答非所问、打哑谜或木头人式僵硬对话；' +
     '7）重复段落、AI 套话、英文/Markdown 残留与时代错乱词/物（如天启二年写宽永通宝、郑成功或对白出现现代商业词）；' +
-    '8）若整段过于干瘪像流水账、缺乏爽点或生活烟火气，可标 med 提示补一句冷幽默反差或大白话比喻。' +
+    '8）若整段过于干瘪像流水账、缺乏爽点或生活烟火气，可标 med 提示补一句冷幽默反差或大白话比喻；' +
+    '9）**AI 味（ai_flavor）**：空泛抽象心理、短段齐刷刷、破折号解释句过多、等长短句排比、“他/她”做主语句连用、章末升华/预告、与本书文风样本句长分布明显不同；逐个位置标出并给具体改法。' +
     '只输出 JSON，不要解释。';
 
   const user =
-    `【参考基准（章节写作包，一切以此为准）】\n${String(writeContext || '').slice(0, 7500)}\n` +
+    `【参考基准（章节写作包，一切以此为准）】\n${String(writeContext || '').slice(0, 6000)}\n` +
     (plan ? `\n【本章原定写作思路】\n${String(plan).slice(0, 1500)}\n` : '') +
     `\n【代码预扫描结果】\n${formatLintSummary(lint)}\n` +
     `\n【待审稿正文（${ch ? ch.title : '本章'}，约 ${lint.wordCount} 字）】\n<<<正文开始>>>\n${clippedDraft}\n<<<正文结束>>>\n\n` +
+    `【aiScore 打分口径】90 分以上 = 像手写章：几乎没有比喻堆叠（全章≤3处）、破折号≤3处、长短段交错、无空泛心理/说明腔、对话直接接茬、章末不升华；75—89 = 有 AI 感；75 以下 = 明显 AI 腔。\n` +
+    `【aiScore 打分口径】90 分以上 = 像手写章：几乎没有比喻堆叠（全章≤3处）、破折号≤3处、长短段交错、无空泛心理/说明腔、对话直接接茬、章末不升华；75—89 = 有 AI 感；75 以下 = 明显 AI 腔。\n` +
     '请严格审校后输出 JSON：\n' +
     '{"score":0到100的整数,' +
     '"summary":"一句话总评（40字内，直说最大问题是什么）",' +
+    '"aiScore":0到100的整数（像不像人写的）,' +
     '"issues":[{"severity":"high|med|low","type":"logic|dialogue|continuity|ai_flavor|anachronism|repeat","quote":"正文里出问题的原句（尽量原样摘录15-50字）","problem":"具体哪里矛盾/接不上茬/不合理（30字内）","fix":"具体怎么改（40字内）"}]}\n' +
     '评分标准：只要有明显前后矛盾、算错数字、瞬移、或牛头不对马嘴的对白，severity 标为 high，score 不得超过 74；小问题标 med/low；确实没有问题的项不要硬凑（最多列 8 条最关键的）。只输出 JSON。';
 
@@ -296,6 +504,7 @@ export async function reviewChapterDraft({ project, ch, writeContext, plan, draf
     temperature: 0.15,
     maxTokens: 1600,
     json: true,
+    disableThinking: true,
     timeoutMs: 90000,
   });
 
@@ -308,6 +517,7 @@ export async function reviewChapterDraft({ project, ch, writeContext, plan, draf
 
   return {
     score: rawScore,
+    aiScore: Number.isFinite(Number(obj.aiScore)) ? Math.max(0, Math.min(100, Math.round(Number(obj.aiScore)))) : null,
     passed,
     fatalCount,
     summary: String(obj.summary || (passed ? '未发现严重逻辑或对话硬伤' : '存在需要修复的逻辑/对话问题')).trim(),
@@ -350,7 +560,8 @@ export async function repairDraft({ project, draft, review, writeContext }) {
           `【硬事实基准（节选）】\n${String(writeContext || '').slice(0, 5000)}\n\n` +
           `【必须逐条修复的问题清单】\n${issueLines.join('\n')}\n\n` +
           `【原文（约 ${countWords(src)} 字）】\n<<<原文开始>>>\n${src.slice(0, 12000)}\n<<<原文结束>>>\n\n` +
-          '要求：修对话时务必让上一句问/压什么、下一句就直接接/躲/顶什么，像真人说话；修逻辑/数字时严格对齐基准；**若问题涉及“跳题空算/笔数不平”，必须补出 4—7 笔真实可验算的具体数字并核平加减；若涉及“权限串台”，必须把商人与官府两条线彻底拆开写清**；修完直接输出完整正文。',
+          '要求：修对话时务必让上一句问/压什么、下一句就直接接/躲/顶什么，像真人说话；修逻辑/数字时严格对齐基准；**若问题涉及“跳题空算/笔数不平”，必须补出 4—7 笔真实可验算的具体数字并核平加减；若涉及“权限串台”，必须把商人与官府两条线彻底拆开写清**；' +
+          '若问题涉及 AI 味（ai_flavor）：空泛心理改成具体动作或一句带味道的话；短段齐齐整整的改成长短交错；破折号解释句、不是…而是…删到 1—2 处；章末升华/预告改成本章事件本身停在一个具体动作上；**不要通过删段落或将内容缩短来去 AI 味**；修完直接输出完整正文。',
       },
     ],
     temperature: 0.35,
@@ -396,6 +607,7 @@ export async function extractStateSnapshot({ project, ch, prevSnapshot, text }) 
     temperature: 0.15,
     maxTokens: 3200,
     json: true,
+    disableThinking: true,
     timeoutMs: 90000,
   });
 

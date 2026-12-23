@@ -34,7 +34,7 @@ export function aiStatus() {
  * @param {object} opts { messages, temperature, maxTokens, json, timeoutMs, model }
  * @returns {Promise<{content:string, usage:object|null, model:string}>}
  */
-export async function chat({ messages, temperature = 0.75, maxTokens = 2048, json = false, timeoutMs = 120000, model }) {
+export async function chat({ messages, temperature = 0.75, maxTokens = 2048, json = false, timeoutMs = 120000, model, disableThinking = false }) {
   const c = cfg();
   if (!c.key) throw new HttpError(503, '未配置 DEEPSEEK_API_KEY：请在 server/.env 填写后重启服务');
 
@@ -46,6 +46,8 @@ export async function chat({ messages, temperature = 0.75, maxTokens = 2048, jso
   const effectiveMaxTokens = isV4
     ? Math.min(32768, Math.max(2048, Math.round(maxTokens * 2)))
     : Math.min(8192, Math.max(16, Math.round(maxTokens)));
+  // V4 模型思考模式开关：显式 disableThinking 时关闭思考（审稿/连续性等低温度 JSON 任务用，省时省 token）
+  const wantNoThink = !!disableThinking && isV4;
 
   const payload = {
     model: chosenModel,
@@ -56,6 +58,7 @@ export async function chat({ messages, temperature = 0.75, maxTokens = 2048, jso
   if (!isReasoner) {
     payload.temperature = temperature;
     if (json) payload.response_format = { type: 'json_object' };
+    if (wantNoThink) payload.thinking = { type: 'disabled' };
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
