@@ -6,6 +6,7 @@ function cfg() {
   return {
     key: process.env.DEEPSEEK_API_KEY || '',
     model: process.env.DEEPSEEK_MODEL || 'deepseek-flash',
+    writeModel: process.env.DEEPSEEK_WRITE_MODEL || process.env.DEEPSEEK_MODEL || 'deepseek-flash',
     planModel: process.env.DEEPSEEK_PLAN_MODEL || process.env.DEEPSEEK_MODEL || 'deepseek-flash',
     reviewModel: process.env.DEEPSEEK_REVIEW_MODEL || process.env.DEEPSEEK_MODEL || 'deepseek-flash',
     base: (process.env.DEEPSEEK_BASE_URL || 'https://api.deepseek.com').replace(/\/+$/, ''),
@@ -14,7 +15,7 @@ function cfg() {
 
 export function aiModels() {
   const c = cfg();
-  return { chat: c.model, plan: c.planModel, review: c.reviewModel };
+  return { chat: c.model, write: c.writeModel, plan: c.planModel, review: c.reviewModel };
 }
 
 export function aiStatus() {
@@ -22,6 +23,7 @@ export function aiStatus() {
   return {
     configured: !!c.key,
     model: c.model,
+    writeModel: c.writeModel,
     planModel: c.planModel,
     reviewModel: c.reviewModel,
     baseUrl: c.base,
@@ -31,10 +33,21 @@ export function aiStatus() {
 
 /**
  * 调 DeepSeek chat/completions
- * @param {object} opts { messages, temperature, maxTokens, json, timeoutMs, model }
+ * @param {object} opts { messages, temperature, topP, frequencyPenalty, presencePenalty, maxTokens, json, timeoutMs, model, disableThinking }
  * @returns {Promise<{content:string, usage:object|null, model:string}>}
  */
-export async function chat({ messages, temperature = 0.75, maxTokens = 2048, json = false, timeoutMs = 120000, model, disableThinking = false }) {
+export async function chat({
+  messages,
+  temperature = 0.75,
+  topP,
+  frequencyPenalty,
+  presencePenalty,
+  maxTokens = 2048,
+  json = false,
+  timeoutMs = 120000,
+  model,
+  disableThinking = false,
+}) {
   const c = cfg();
   if (!c.key) throw new HttpError(503, '未配置 DEEPSEEK_API_KEY：请在 server/.env 填写后重启服务');
 
@@ -57,6 +70,10 @@ export async function chat({ messages, temperature = 0.75, maxTokens = 2048, jso
   };
   if (!isReasoner) {
     payload.temperature = temperature;
+    if (Number.isFinite(topP)) payload.top_p = topP;
+    // 温和的重复惩罚有助于打破 LLM 句式/动作词复读惯性（仅正文生成传入，审稿/JSON 不传）
+    if (Number.isFinite(frequencyPenalty) && frequencyPenalty !== 0) payload.frequency_penalty = frequencyPenalty;
+    if (Number.isFinite(presencePenalty) && presencePenalty !== 0) payload.presence_penalty = presencePenalty;
     if (json) payload.response_format = { type: 'json_object' };
     if (wantNoThink) payload.thinking = { type: 'disabled' };
   }

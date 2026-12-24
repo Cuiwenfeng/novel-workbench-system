@@ -195,13 +195,13 @@ onMounted(loadAiStatus);
         <div class="kv">
           <b>当前模型</b>
           <span>
-            {{ aiInfo.model || 'deepseek-chat' }} ·
+            {{ aiInfo.model || 'deepseek-flash' }}<template v-if="aiInfo.writeModel && aiInfo.writeModel !== aiInfo.model">（写作：{{ aiInfo.writeModel }}）</template> ·
             <span :style="{ color: aiInfo.configured ? 'var(--green)' : 'var(--red)' }">{{ aiInfo.configured ? 'Key 已配置（' + aiInfo.keyHint + '）' : '未配置 DEEPSEEK_API_KEY' }}</span>
           </span>
         </div>
         <div class="kv">
           <b>用在哪</b>
-          <span>写作台「✦ AI 助手」（续写 / 按本章摘要写初稿 / 润色全文 / 一致性检查 / 自由指令，可选附带总纲全文）；写作台摘要框「✦ AI 提炼摘要」；上下文包「✦ 让 AI 试写本章」；人物 / 世界观 / 伏笔 / 时间线 / 记忆弹窗「✦ AI 补全空字段」。</span>
+          <span>写作台「✦ AI 助手」（戏剧脚本 / 戏台排演 / 两幕写整章 / 🔥 去AI提趣味 / 续写 / 精细润色 / 独立审稿门禁 / 🔍 跨章事实互审，默认智能关联总纲切片与三层长记忆）；记忆库「🧠 10章自动压缩里程碑」；写作台摘要框「✦ AI 提炼摘要」；人物 / 世界观 / 伏笔 / 时间线 / 记忆弹窗「✦ AI 补全空字段」。</span>
         </div>
         <div class="kv">
           <b>Key 配置</b>

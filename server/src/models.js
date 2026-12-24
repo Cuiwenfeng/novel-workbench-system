@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { bumpDataRev } from './services/cacheRev.js';
 
 const { Schema } = mongoose;
 
@@ -198,6 +199,43 @@ const chapterRevisionSchema = new Schema(
   },
   baseOpts
 );
+
+/* ================================================================
+ * 写入钩子 → 数据缓存失效（2026-12-24，配合 services/cacheRev.js + services/data.js）
+ * 仅改写作思路等“不进写作包”的字段时，调用方可设 doc.$locals.skipDataRev = true 跳过（省去一次全量重载）。
+ * ================================================================ */
+function watchWrites(schema, kind) {
+  const bumpSave = (doc, next) => {
+    try {
+      if (!(doc && doc.$locals && doc.$locals.skipDataRev)) bumpDataRev(kind);
+    } catch {
+      /* ignore */
+    }
+    if (typeof next === 'function') next();
+  };
+  const bumpQuery = (res, next) => {
+    try {
+      bumpDataRev(kind);
+    } catch {
+      /* ignore */
+    }
+    if (typeof next === 'function') next();
+  };
+  schema.post('save', bumpSave);
+  schema.post('insertMany', bumpQuery);
+  for (const op of ['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'deleteOne', 'deleteMany', 'findOneAndDelete', 'findOneAndRemove']) {
+    schema.post(op, bumpQuery);
+  }
+}
+
+watchWrites(projectSchema, 'global');
+watchWrites(chapterSchema, 'chapters');
+watchWrites(characterSchema, 'global');
+watchWrites(settingSchema, 'global');
+watchWrites(timelineSchema, 'global');
+watchWrites(foreshadowSchema, 'global');
+watchWrites(libraryItemSchema, 'global');
+watchWrites(memorySchema, 'global');
 
 export const Project = mongoose.model('Project', projectSchema);
 export const Chapter = mongoose.model('Chapter', chapterSchema);

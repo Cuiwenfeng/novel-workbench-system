@@ -232,7 +232,7 @@ export async function seedProject(project) {
   await Memory.insertMany([
     {
       projectId: pid, type: '写作约定', date: today, title: '文风与体例', tags: '文风, 体例',
-      content: '白话为骨，夹少量明代行业用语（东家、掌柜、抽分、番货、船引）；对话短促克制；不用现代词汇与网络语；每章 3000–4000 字，章末留钩子；第三人称限知视角，主要跟随沈砚舟。',
+      content: '白话为骨，夹地道晚明行业用语（东家、掌柜、抽分、番货、船引）；对话说人话、直接接茬、带私心与动作神态；不用现代词汇与网络语；每章 2600—3200 字，章末落在具体异变或悬念钩子上；第三人称限知视角。',
     },
     {
       projectId: pid, type: '世界状态', date: today, title: '天启二年 · 东南海商格局', tags: '世界状态',

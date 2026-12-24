@@ -1,11 +1,13 @@
 <script setup>
 import { ref, computed } from 'vue';
 import { useAppStore } from '../store.js';
+import { api } from '../api.js';
 import { splitTags } from '../utils.js';
 
 const store = useAppStore();
 const q = ref('');
 const f = ref('全部');
+const compressBusy = ref(false);
 const TYPES = ['全部', '章节摘要', '世界状态', '角色状态', '剧情决策', '写作约定'];
 const MEM_BADGE = {
   章节摘要: 'badge-cyan',
@@ -23,6 +25,25 @@ const list = computed(() => {
     return ['title', 'content', 'tags', 'type'].some((k) => String(x[k] || '').toLowerCase().includes(kw));
   });
 });
+
+async function compressMilestones() {
+  if (!store.currentId || compressBusy.value) return;
+  compressBusy.value = true;
+  try {
+    const res = await api.post(`/projects/${store.currentId}/ai/memory-compress`, { batchSize: 10 });
+    await store.reload('memory');
+    const n = (res.created || []).length;
+    if (n > 0) {
+      store.toast(`已压缩生成 ${n} 条 10 章阶段里程碑记忆（跳过已存在 ${res.skippedBlocks || 0} 组）`);
+    } else {
+      store.toast(`全部 ${res.totalBlocks || 0} 组 10 章里程碑均已沉淀，无需重复压缩`);
+    }
+  } catch (e) {
+    store.toast('阶段记忆压缩失败：' + (e.message || '未知错误'), 'err');
+  } finally {
+    compressBusy.value = false;
+  }
+}
 </script>
 
 <template>
@@ -36,6 +57,14 @@ const list = computed(() => {
         <button v-for="o in TYPES" :key="o" :class="{ active: f === o }" @click="f = o">{{ o }}</button>
       </div>
       <div class="spacer"></div>
+      <button
+        class="btn btn-ai"
+        :disabled="compressBusy"
+        title="每 10 章自动压成一条高密度阶段里程碑记忆（主线/银钱债务/人物生死与知情范围/未结伏笔），写到百章后自动进入三层长记忆防失忆"
+        @click="compressMilestones"
+      >
+        {{ compressBusy ? '压缩沉淀中…' : '🧠 10章自动压缩里程碑' }}
+      </button>
       <button class="btn btn-neon" @click="store.openModal('memory')">＋ 写入记忆</button>
     </div>
 
