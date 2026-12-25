@@ -42,13 +42,15 @@ router.get(
         totalWrittenWords += wc;
         if (hasSnapshot) snapshotCount++;
       }
-      const lint = hasContent ? runDeterministicLint(text) : null;
+      const lint = hasContent ? runDeterministicLint(text, { era: p.era }) : null;
       if (lint && lint.highCount === 0 && lint.medCount === 0) lintCleanCount++;
 
+      const minOk = idx + 1 >= 44 ? 3000 : 2200;
+      const maxOk = idx + 1 >= 44 ? 5000 : 3600;
       let wordStatus = 'empty';
-      if (wc > 0 && wc < 2200) wordStatus = 'short';
-      else if (wc >= 2200 && wc <= 3400) wordStatus = 'ok';
-      else if (wc > 3400) wordStatus = 'long';
+      if (wc > 0 && wc < minOk) wordStatus = 'short';
+      else if (wc >= minOk && wc <= maxOk) wordStatus = 'ok';
+      else if (wc > maxOk) wordStatus = 'long';
 
       return {
         id: c.id,
@@ -112,9 +114,11 @@ router.get(
         };
       });
 
-    // 3) 人物出场频次 & 「在场却失踪」提醒
+    // 3) 人物出场频次 & 「在场却长期失踪」提醒（多线长篇按 ≥12 章判定，且正确拆分多别称）
     const characterAlerts = characters.map((ch) => {
-      const names = [ch.name, ch.alias].map((s) => String(s || '').trim()).filter((s) => s.length >= 2);
+      const names = [ch.name, ...String(ch.alias || '').split(/[\/、,，；;\s]+/)]
+        .map((s) => String(s || '').replace(/（[^）]*）|\([^)]*\)/g, '').trim())
+        .filter((s) => s.length >= 2);
       let appearances = 0;
       let lastSeenIdx = -1;
       for (let i = 0; i < chapters.length; i++) {
@@ -126,7 +130,7 @@ router.get(
         }
       }
       const gapSinceLast = lastSeenIdx >= 0 && latestWrittenIdx >= lastSeenIdx ? latestWrittenIdx - lastSeenIdx : null;
-      const mia = ch.status === '在场' && writtenChapters.length >= 4 && appearances > 0 && gapSinceLast !== null && gapSinceLast >= 4;
+      const mia = ch.status === '在场' && writtenChapters.length >= 12 && appearances > 0 && gapSinceLast !== null && gapSinceLast >= 12;
       return {
         id: ch.id,
         name: ch.name,
@@ -139,24 +143,27 @@ router.get(
       };
     });
 
-    // 4) 跨章利率 / 数值冲突扫描（复用 extractArithmeticHints）
-    const combinedMetaText = [
-      ...memory.map((m) => `[记忆·${m.title}] ${m.content || ''}`),
-      ...chapters.map((c) => (c.outline ? `[细纲·${c.title}] ${c.outline}` : '')),
-      ...chapters.map((c) => (c.summary ? `[摘要·${c.title}] ${c.summary}` : '')),
-    ].filter(Boolean).join('\n');
-    const arithmeticWarnings = extractArithmeticHints(combinedMetaText);
+    // 4) 单章内利率 / 数值冲突扫描（逐章检测，避免不同卷不同借贷利率被误报成全书冲突）
+    const arithmeticWarnings = [];
+    for (const c of chapters) {
+      const chunk = [c.outline || '', c.summary || ''].filter(Boolean).join('\n');
+      if (!chunk) continue;
+      for (const w of extractArithmeticHints(chunk)) {
+        if (w.includes('多种月息数值')) arithmeticWarnings.push(`[${c.title}] ${w}`);
+      }
+    }
 
-    // 5) 综合健康分（0-100）
+    // 5) 综合健康分（0-100，按已写章节比例归一化，避免章数增长导致线性扣爆）
     let healthScore = 100;
     const totalLintHigh = chapterReports.reduce((s, c) => s + c.lintHigh, 0);
     const totalLintMed = chapterReports.reduce((s, c) => s + c.lintMed, 0);
     const overdueFs = foreshadowAlerts.filter((f) => f.level === 'overdue').length;
-    const rateConflict = arithmeticWarnings.some((w) => w.includes('多种月息数值')) ? 1 : 0;
-    healthScore -= Math.min(35, totalLintHigh * 8);
-    healthScore -= Math.min(20, totalLintMed * 2);
+    const rateConflict = arithmeticWarnings.length > 0 ? 1 : 0;
+    const denom = Math.max(10, writtenChapters.length);
+    healthScore -= Math.min(35, Math.round((totalLintHigh / denom) * 80));
+    healthScore -= Math.min(18, Math.round((totalLintMed / denom) * 25));
     healthScore -= Math.min(18, overdueFs * 6);
-    healthScore -= rateConflict * 12;
+    healthScore -= rateConflict * 10;
     if (writtenChapters.length) {
       const snapRatio = snapshotCount / writtenChapters.length;
       if (snapRatio < 0.8) healthScore -= Math.round((0.8 - snapRatio) * 15);

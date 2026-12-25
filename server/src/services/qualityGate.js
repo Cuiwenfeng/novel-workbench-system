@@ -30,32 +30,27 @@ function parseJsonSafe(raw) {
 const AI_CLICHES = [
   '深吸一口气', '倒吸一口凉气', '倒抽一口冷气', '倒抽了一口凉气', '眼神一凛', '目光一凝', '嘴角勾起', '嘴角微微上扬', '一抹冷笑',
   '空气仿佛凝固', '气氛骤然凝固', '难以言喻', '一切才刚刚开始', '这一刻，他终于',
-  '命运的齿轮', '宛如', '不由自主', '心中一紧', '心头一震', '眸色一沉',
-  '瞳孔微缩', '骨节泛白', '某种意义上', '不仅是', '更是一场',
-  '眼神一沉', '目光一冷', '眼中寒光一闪', '嘴角一勾', '僵在原地', '脚步一顿',
-  '深吸了一口气', '心念电转', '火光电石', '电光火石', '说时迟那时快', '刹那间', '下一秒',
-  '脸色不由一变', '脸色骤变', '不由得', '显然', '赫然', '只见', '莫非', '难道',
-  '心中念头', '一股寒意', '一股暖流', '五味杂陈', '百感交集', '若有所思', '意味深长',
+  '命运的齿轮', '不由自主', '心中一紧', '心头一震', '眸色一沉',
+  '瞳孔微缩', '骨节泛白', '某种意义上', '更是一场',
+  '眼神一沉', '目光一冷', '眼中寒光一闪', '嘴角一勾',
+  '深吸了一口气', '心念电转', '电光火石', '说时迟那时快',
+  '脸色不由一变', '心中念头', '一股寒意', '一股暖流', '五味杂陈', '百感交集', '意味深长',
 ];
 
+// 现代违禁词（注意：“东印度公司/荷兰东印度公司”等史实专名允许，现代公司用法由 MODERN_COMPANY_RE 单独拦截）
 const MODERN_WORDS = [
-  '公司', '集团', '股权', '股份制', 'CEO', 'CFO', 'COO', 'KPI', '现金流',
-  '资金链', '报表', '财报', '审计报告', '预算', '降维打击', '赢麻了', '破产清算',
-  '杠杆收购', '殖民地', '系统性风险', '底层逻辑', '赋能', '抓手', '闭环',
-  '情绪价值', '割韭菜', '内卷', '画大饼',
+  '集团', '股权', '股份制', 'CEO', 'CFO', 'COO', 'KPI', '现金流',
+  '资金链', '报表', '财报', '审计报告', '降维打击', '赢麻了', '破产清算',
+  '杠杆收购', '系统性风险', '底层逻辑', '赋能', '抓手', '闭环',
+  '情绪价值', '割韭菜', '内卷', '画大饼', '下一秒',
 ];
-const SOFT_MODERN_WORDS = ['信息差', '心理预期', '概率', '效率'];
+const MODERN_COMPANY_RE = /(?:有限公司|股份公司|集团公司|跨国公司|开公司|上市公司|公司里|这家公司|那家公司)/g;
+const SOFT_MODERN_WORDS = ['信息差', '心理预期', '概率', '效率', '预算'];
 
-// 疑似“省略题目直接给答案 / 超人速记”模式（防止空算账硬伤）
-const EMPTY_MATH_TRICK_PATTERNS = [
-  /(?:报出|报了|随手报|念出)[^。！？\n]{0,30}(?:模拟乱账|一串[^。！？\n]{0,8}数字|语速快得像倒豆子|快得像倒豆子)/g,
-  /(?:语速快得像倒豆子|十来个数字|几十个数字|一串数字)[^。！？\n]{0,25}(?:默写|平账|算清|全算出来)/g,
-];
-
-// 明确年代禁忌词（天启初年 1622 前后；按项目 era / 文中年份触发）
+// 明确年代禁忌词（优先按章节所在年份判断，避免后期章回忆“天启二年旧事”时误报）
 const ANACHRONISM_WATCH = [
-  { token: '宽永通宝', when: /天启|162[0-5]/, severity: 'high', msg: '「宽永通宝」系 1626/1636 年后方铸，天启初年不可出现' },
-  { token: '郑成功', when: /天启[一二三]|162[0-3]/, severity: 'high', msg: '郑成功 1624 年生，天启一至三年不可出场或提及大名' },
+  { token: '宽永通宝', maxYear: 1625, when: /天启[一二三四五]?年|162[0-5]/, severity: 'high', msg: '「宽永通宝」系 1626/1636 年后方铸，天启初年不可出现' },
+  { token: '郑成功', maxYear: 1623, when: /天启[一二三]年|162[0-3]/, severity: 'high', msg: '郑成功 1624 年生，天启一至三年不可出场或提及大名' },
 ];
 
 // 简易中文数字转整数（用于校验“X笔…Y笔…共Z笔/个”）
@@ -70,25 +65,16 @@ function cnNumToInt(s) {
   return NaN;
 }
 
-const REPEAT_PROPS = [
-  { label: '数钱/铜钱', re: /数(?:了数|着)?(?:铜钱|钱)/g, max: 2 },
-  { label: '拍灰', re: /拍(?:了拍)?(?:手上的)?灰/g, max: 2 },
-  { label: '沉默/顿了顿', re: /沉默(?:了)?(?:半晌|片刻|一瞬)|顿了顿|停顿了一下/g, max: 3 },
-  { label: '叹气', re: /叹(?:了)?一口气|长叹/g, max: 2 },
-  { label: '冷笑', re: /冷笑(?:了一声|一声)?/g, max: 2 },
-  { label: '归位/摸算盘', re: /把算盘归位|算盘归位|按紧(?:腰间)?(?:乌木)?(?:小)?算盘|攥紧(?:腰间)?(?:乌木)?(?:小)?算盘/g, max: 1 },
-];
-
-// 人设标签硬套/口号化复读（避免每章强行“记账/这笔账/账归算盘/点朱”把主角写成一个口号标签）
-const LEDGER_SLOGAN_RE = /(?:这笔账[^。！？\n]{0,12}(?:收|算|讨|记)|记账了|账归算盘|算赢这世道|记入黑账簿|翻开黑账簿|点(?:下)?一粒朱)/g;
+// 人设标签口号化复读（避免把主角写成一个只会喊口号的标签）
+const LEDGER_SLOGAN_RE = /(?:这笔账[^。！？\n]{0,10}(?:收定了|讨回来|算清了)|记账了|账归算盘|算赢这世道)/g;
 
 /* ================================================================
  * 1b) 深度「AI 味」体检（词面套话 + 深层结构AI腔 + 句长分布比对）
  *     专抓：碎片回车装酷体、自问自答叙述腔、PPT清单排比、乒乓球捧哏对白、
  *     无信息量AI微操复读、酸腐AI烂喻、日期天气流水账开头、文艺金句式伪升华结尾。
- *     不再误伤正常三小句和接地气的市井土味比喻！
+ *     不再误伤正常中文对话、晚明市井语与接地气的土味比喻！
  * ================================================================ */
-const ABSTRACT_NEIGHBOR = /(?:仿佛|似乎|好像|某种|说不出|无法形容|难以言喻|整个世界|有什么东西|内心深处|气氛凝重|空气里弥漫)/;
+const ABSTRACT_NEIGHBOR = /(?:某种|说不出|无法形容|难以言喻|整个世界|有什么东西|内心深处|气氛凝重|空气里弥漫)/;
 
 // 酸腐/烂俗 AI 比喻（区别于“像掺沙糙米/像拉锯/像秤砣落砖”这类接地气土味比喻）
 const CLICHE_SIMILE_RE =
@@ -106,17 +92,13 @@ const SHARP_OPEN_ACTION_RE = /[“"「]|(?:砸|踹|拍|摔|掀|劈|刺|撞|攥|�
 const APHORISM_END_RE =
   /(?:才刚(?:刚)?开始|真正的[^。！？\n]{1,12}(?:开始|较量|序幕)|属于[^。！？\n]{1,10}的[^。！？\n]{1,8}开始|命运的?齿轮|序幕|棋局|算是有了[^。！？\n]{1,8}[。，,]?\s*可这[^。！？\n]{1,8}(?:却还差|里)|没人[^。！？\n]{1,10}[。，,]?\s*可[^。！？\n]{1,10}有人|却连一个[^。！？\n]{1,14}都没有|这一切[^。！？\n]{0,12}(?:开始|结束)|风[^。！？\n]{0,8}吹过[^。！？\n]{0,8}仿佛|夜色[^。！？\n]{0,8}沉)/;
 
-// 吸收自 Humanizer-zh / plainspoken-writing / blader-humanizer 的深层中文 AI 味特征
-// 1) 翻译腔 / 报告腔 / 欧化长定语
+// 深层中文 AI 味特征
 const TRANSLATIONESE_RE =
   /(?:当[^，。！？\n]{3,16}的时候|在[^，。！？\n]{3,14}的同时|随着[^，。！？\n]{2,12}的推移|一种难以[^，。！？\n]{1,8}的|换句话说|值得一提的是|毫无疑问|归根结底|事实上|某种程度上|从某种意义)/g;
-// 2) 副词泡沫（plainspoken-writing 核心脱水维度：AI 爱堆“缓缓地/淡淡地/微微地/静静地”，真人白描用精准动词）
 const FILLER_ADVERBS_RE =
-  /(?:缓缓地|轻轻地|微微地|静静地|淡淡地|深深地|慢慢地|悄然|骤然|猛然|极其|格外|分外|异常地|明显地|不由分说地)/g;
-// 3) 强行三连递进排比（blader/humanizer 核心指标）
+  /(?:缓缓地|轻轻地|微微地|静静地|淡淡地|深深地|慢慢地|悄然|分外|异常地|明显地|不由分说地)/g;
 const AI_TRIADS_RE =
   /(?:既[^，。！？\n]{2,14}[，,]?\s*又[^，。！？\n]{2,14}[，,]?\s*(?:更|还)|不仅[^，。！？\n]{2,16}[，,]?\s*而且[^，。！？\n]{2,16}[，,]?\s*(?:更|还))/g;
-// 4) 旁白替读者下结论（story-deslop 打击的 telling-not-showing）
 const TELLING_RE =
   /(?:这意味着|这说明了?|这恰恰说明|他知道[，,][^。！？\n]{6,26}|他明白[，,][^。！？\n]{6,26}|他清楚[，,][^。！？\n]{6,26}|换作旁人[，,])/g;
 
@@ -127,38 +109,46 @@ export const STYLE_PRESETS = {
   ming_craft: {
     id: 'ming_craft',
     label: '本书招牌·烟火冷幽默',
-    desc: '七月新番硬核考据 × 榴弹怕水冷幽默反差 × 贼道三痴烟火白描（默认）',
+    desc: '硬核考据 × 冷幽默反差 × 晚明烟火白描（默认）',
     prompt:
-      '【本轮文风策略：本书招牌·烟火冷幽默】\n' +
-      '- 用精准动词 + 晚明烟火物件 + 接地气的土味比方写实推进；在硬核账目与险局里穿插“一本正经抠两钱银子”的冷幽默反差与市井损话；对话占 28%—42%，句句带动作与潜台词。',
+      '\n\n【本轮文风策略：本书招牌·烟火冷幽默】\n' +
+      '- 用精准动词 + 晚明烟火物件 + 接地气的土味比方写实推进；在硬核博弈与险局里穿插冷幽默反差与市井损话；对话占 28%—42%，句句带动作与潜台词。',
   },
   plainspoken: {
     id: 'plainspoken',
     label: '极致白描脱水',
-    desc: '吸收 plainspoken-writing：砍光副词泡沫与心理独白，冷硬如刀（适合危机/清算/搏杀章）',
+    desc: '砍光副词泡沫与心理独白，冷硬如刀（适合危机/清算/搏杀/战事章）',
     prompt:
-      '【本轮文风策略：极致白描脱水（吸收 plainspoken-writing）】\n' +
-      '- 严禁使用“缓缓地/轻轻地/微微地/淡淡地/深深地/悄然/骤然/极其/格外”等副词泡沫，全部换成精准单字或双字动词（按、掀、扣、啐、拧、掂、砸）；\n' +
-      '- 严禁任何“他知道…/这意味着…/这说明…”式的旁白总结，只呈现动作、物件、声响与对话，把结论留给读者自己脊背发凉；\n' +
-      '- 严禁翻译腔（当…的时候/在…的同时/一种难以…的），句式短劲干脆，段落扎实不碎。',
+      '\n\n【本轮文风策略：极致白描脱水】\n' +
+      '- 砍掉“缓缓地/轻轻地/微微地/淡淡地/深深地/悄然”等副词泡沫，全部换成精准单字或双字动词（按、掀、扣、啐、拧、掂、砸）；\n' +
+      '- 严禁“他知道…/这意味着…/这说明…”式的旁白总结，只呈现动作、物件、声响与对话；句式短劲干脆，段落扎实不碎。',
   },
   banter_rich: {
     id: 'banter_rich',
     label: '市井群像损话',
     desc: '高密度鲜活群像互怼、底层小聪明与错位喜剧（适合酒肆/码头/讲价/收人章）',
     prompt:
-      '【本轮文风策略：市井群像损话（强对话流）】\n' +
-      '- 对话占比拉高至 38%—50%，每个小人物（脚夫、伙计、牙婆、水手、管库）都要带着自己的小算盘、口头禅和占便宜动作抢戏；\n' +
-      '- 多写“嘴上嫌弃、手里算清”“明面赔笑、暗里下套”的错位交锋与晚明市井损话，让读者边看边想乐，彻底消灭呆板汇报感。',
+      '\n\n【本轮文风策略：市井群像损话（强对话流）】\n' +
+      '- 对话占比拉高至 38%—50%，每个小人物都要带着自己的小算盘、口头禅和占便宜动作抢戏；\n' +
+      '- 多写“嘴上嫌弃、手里算清”“明面赔笑、暗里下套”的错位交锋与晚明市井损话，彻底消灭呆板汇报感。',
   },
   high_tension: {
     id: 'high_tension',
     label: '密室高压智斗',
-    desc: '密闭空间对峙、信息差层层剥皮、算盘与律法步步紧逼（适合对账/谈判/掀桌章）',
+    desc: '密闭空间对峙、信息差层层剥皮、筹码与规则步步紧逼（适合对账/谈判/掀桌章）',
     prompt:
-      '【本轮文风策略：密室高压智斗】\n' +
-      '- 聚焦狭小空间内的目光、手势、茶盏、算珠与停顿，一问一逼层层剥皮；对手绝不轻易认怂，必须先装傻、再搬靠山、再反咬一口，最后被主角用具体数字或《大明律》死穴钉死在椅子上；\n' +
-      '- 节奏紧迫，绝不插播无关景物与拖沓回忆，每两百字必须把筹码或危险再抬高一格。',
+      '\n\n【本轮文风策略：密室高压智斗】\n' +
+      '- 聚焦狭小空间内的目光、手势、器物与停顿，一问一逼层层剥皮；对手绝不轻易认怂，必须先装傻、再搬靠山、再反咬一口，最后被主角用硬事实、筹码或规则死穴钉死；\n' +
+      '- 节奏紧迫，绝不插播无关景物与拖沓回忆，每两百字把筹码或危险再抬高一格。',
+  },
+  cool_payoff: {
+    id: 'cool_payoff',
+    label: '强爽点·花式反杀',
+    desc: '工艺造物 / 律法拍死 / 借刀做局 / 亲卫血性护短即时兑付，绝不憋屈、绝不套路化算账（番茄签约主力模式）',
+    prompt:
+      '\n\n【本轮文风策略：强爽点·花式反杀（v8.0 番茄爆款主力模式）】\n' +
+      '- 严禁憋屈忍气、严禁把已有兵有匠有货的主角写回无助酸书生、严禁只靠念账本翻盘！必须用具体可感的硬手段当场立威或拿到实利（精盐烈酒拍卖暴利、短弩黑火药罐破敌、高猛等辽东亲卫当场拔刀踹人护短、借律法/规矩反杀恶棍、放风做空让对手自己踩坑）；\n' +
+      '- 放大“先质疑/嘲讽 → 实物/实招/钢刀落地 → 旁观众人震服/对手当场破防 → 拿走实权或真金白银”的爆款爽感四拍，单章写足 3100—3800 字，让读者看得解气痛快！',
   },
 };
 
@@ -211,9 +201,10 @@ function aiFlavorScan(text, sampleRuns) {
   if (bulletDashParas >= 2) {
     add(bulletDashParas >= 3 ? 'high' : 'med', 'outline_list', '破折号清单段', bulletDashParas, `「——」领起的清单/大纲式独段 ${bulletDashParas} 处（把小说写成了要点提纲）`);
   }
-  const contrast = (src.match(/不是[^。！？\n]{1,30}?[，]?\s*而是|没有[^。！？\n]{1,24}?[，]?\s*而是|不[是在][^。！？\n]{1,20}?，是/g) || []).length;
+  const pureNarration = stripDialogues(src);
+  const contrast = (pureNarration.match(/不是[^。！？\n]{1,30}?[，]?\s*而是|没有[^。！？\n]{1,24}?[，]?\s*而是|不[是在][^。！？\n]{1,20}?，是/g) || []).length;
   if (contrast >= 3) {
-    add(contrast >= 5 ? 'med' : 'low', 'sentence', '不是…而是', contrast, `「不是…而是…」句式 ${contrast} 处（AI 腔偏重）`);
+    add(contrast >= 5 ? 'med' : 'low', 'sentence', '不是…而是', contrast, `叙述中「不是…而是…」句式 ${contrast} 处（AI 腔偏重）`);
   }
 
   // PPT/序号汇报体：第一笔/第二笔/第三笔 或 连续3段同构排比汇报
@@ -263,7 +254,6 @@ function aiFlavorScan(text, sampleRuns) {
   }
 
   // 4) 自问自答 / 设问推进腔（引号外叙述频繁打问号）
-  const pureNarration = stripDialogues(src);
   const narrQuestions = (pureNarration.match(/[？?]/g) || []).length;
   if (narrQuestions >= 4) {
     add(
@@ -275,7 +265,7 @@ function aiFlavorScan(text, sampleRuns) {
     );
   }
 
-  // 5) 乒乓球捧哏对白（连续 4+ 行无动作神态穿插的极短纯对话）
+  // 5) 乒乓球捧哏对白（连续 6+ 行无动作神态穿插的极短纯对话，不误伤干脆利落的短交锋）
   let ppRun = 0;
   let maxPpRun = 0;
   let ppStreaks = 0;
@@ -285,15 +275,15 @@ function aiFlavorScan(text, sampleRuns) {
     const thinQuote = isDialoguePara(p) && outside.length <= 4 && p.length <= 22;
     if (bareQuote || thinQuote) {
       ppRun++;
-      if (ppRun === 4) ppStreaks++;
+      if (ppRun === 6) ppStreaks++;
       maxPpRun = Math.max(maxPpRun, ppRun);
     } else {
       ppRun = 0;
     }
   }
-  if (maxPpRun >= 4) {
+  if (maxPpRun >= 6) {
     add(
-      maxPpRun >= 6 || ppStreaks >= 2 ? 'high' : 'med',
+      maxPpRun >= 8 || ppStreaks >= 2 ? 'high' : 'med',
       'pingpong',
       '捧哏问答对白',
       maxPpRun,
@@ -313,12 +303,13 @@ function aiFlavorScan(text, sampleRuns) {
     );
   }
 
-  // 7) 酸腐 AI 烂喻（允许接地气的晚明土味比喻，只罚陈词烂喻或极端堆叠）
+  // 7) 酸腐 AI 烂喻（允许接地气的晚明土味比喻，排除“好像/不像/像样/像话”等非比喻词）
   const clicheSimiles = src.match(CLICHE_SIMILE_RE) || [];
   if (clicheSimiles.length >= 1) {
     add(clicheSimiles.length >= 2 ? 'med' : 'low', 'simile', 'AI烂喻', clicheSimiles.length, `陈词/酸腐 AI 比喻 ${clicheSimiles.length} 处（如「${clicheSimiles[0]}」），请换成接地气白描或市井土味比方`);
   }
-  const allSimiles = (src.match(/(?:像|好似|犹如|宛如|如同|活像)[^，。！？\n]{1,14}/g) || []).length;
+  const cleanForSimile = pureNarration.replace(/(?:好像|不像|像样|像话|肖像|画像|塑像)/g, '');
+  const allSimiles = (cleanForSimile.match(/(?:像|好似|犹如|宛如|如同|活像)[^，。！？\n]{1,14}/g) || []).length;
   if (allSimiles > 8) {
     add('med', 'simile', '比喻过密', allSimiles, `明喻达 ${allSimiles} 处偏密（全章建议 ≤7 处，多用具体白描动作）`);
   }
@@ -330,9 +321,11 @@ function aiFlavorScan(text, sampleRuns) {
     add(absRatio > 0.26 || abstractHits >= 18 ? 'med' : 'low', 'abstract', '空泛句', abstractHits, `空泛/抽象心理句 ${abstractHits} 段（占叙事段 ${Math.round(absRatio * 100)}%）`);
   }
 
-  // 9) 「他/她」连续起句 & 段首同人名连用
+  // 9) 「他/她」连续起句（按全章句数比例归一化，不误伤长章） & 段首同人名连用
+  const totalSents = Math.max(1, (src.match(/[。！？]/g) || []).length);
   const heHe = (src.match(/(?:^|[。！？\n])\s*[他她][^。！？\n]{0,40}[。！？]/g) || []).length;
-  if (heHe >= 12) add(heHe >= 18 ? 'med' : 'low', 'subject', '他/她', heHe, `「他/她」起句 ${heHe} 次偏多`);
+  const heRatio = heHe / totalSents;
+  if (heHe >= 12 && heRatio > 0.16) add(heRatio > 0.24 ? 'med' : 'low', 'subject', '他/她', heHe, `「他/她」起句 ${heHe} 次（占 ${Math.round(heRatio * 100)}%）偏多`);
 
   const headNames = paras.map((p) => {
     const m = p.match(/^([\u4e00-\u9fff]{2,3})(?:的|把|没|不|站|走|看|抬|伸|笑|一|听|闭|坐|蹲)/);
@@ -446,6 +439,7 @@ function aiFlavorScan(text, sampleRuns) {
     outline_list: { high: 12, med: 8, low: 4 },
     ai_tics: { high: 12, med: 7, low: 3 },
     aphorism_ending: { high: 12, med: 8, low: 4 },
+    ending_sigh: { high: 10, med: 6, low: 3 },
     dull_opening: { high: 8, med: 6, low: 3 },
     sentence: { high: 10, med: 6, low: 3 },
     abstract: { high: 10, med: 6, low: 3 },
@@ -500,7 +494,7 @@ function aiFlavorScan(text, sampleRuns) {
  *     四个维度各 25 分：开篇抓力 / 对白活力 / 烟火感官 / 章末活钩子
  * ================================================================ */
 const SENSORY_TOKEN_RE =
-  /(?:糙米|油灯|菜油|桐油|铜钱|碎银|纹银|算盘|算珠|朱砂|账簿|借契|当票|馒头|米粥|咸菜|烧酒|粗茶|瓦盆|门槛|青砖|泥汤|血水|汗味|咸腥|霉味|油花|烟袋|草鞋|棉袄|麻绳|石灰|木桩|官道|码头|船板|潮水|灯笼|火折子|铁镐|药篓|松烟|狼毫|青衫|蓑衣|柴刀|门板|窗纸|荷叶|烤鱼|热气|发烫|发苦|刺鼻|黏腻|沙哑|噗嗤|哗啦|啪嗒|咚咚|噼啪|咔哒|啐|踹|砸|拍|掀|攥|瞪|咧嘴|撇嘴|缩脖子|咽口唾沫|额角青筋)/g;
+  /(?:糙米|油灯|菜油|桐油|铜钱|碎银|纹银|算盘|算珠|朱砂|账簿|借契|当票|馒头|米粥|咸菜|烧酒|粗茶|瓦盆|门槛|青砖|泥汤|血水|汗味|咸腥|霉味|油花|烟袋|草鞋|棉袄|麻绳|石灰|木桩|官道|码头|船板|潮水|灯笼|火折子|铁镐|药篓|松烟|狼毫|青衫|蓑衣|柴刀|门板|窗纸|荷叶|烤鱼|精糖|精盐|白糖|玻璃|香皂|焦炭|高炉|铁水|鼓风|风箱|炭火|火药|硝石|硫磺|燧发|火铳|火炮|红夷炮|硝烟|战船|桅杆|船坞|龙骨|炮眼|棱堡|珊瑚|礁石|铁链|蒸汽|锅炉|铁砧|铁锤|热气|发烫|发苦|刺鼻|黏腻|沙哑|噗嗤|哗啦|啪嗒|咚咚|噼啪|咔哒|啐|踹|砸|拍|掀|攥|瞪|咧嘴|撇嘴|缩脖子|咽口唾沫|额角青筋)/g;
 
 const PASSIVE_END_RE = /(?:吹熄(?:了)?油灯|合衣(?:卧上|躺下)|躺回草垫|闭上眼|转身离去|背影消失|缓缓睡去|天边泛白)/;
 const ACTIVE_HOOK_RE = /[“"「？！]|(?:来不及|不对|出事|拦住|敲门|脚步声|火光|喊|笑|冷笑|刀|血|账|死|船|官|三日|明日|今夜|明早|盯住|攥紧|推门|掀开)/;
@@ -742,28 +736,23 @@ export function formatAiFlavor(af) {
   return lines.join('\n');
 }
 
-export function runDeterministicLint(text) {
+export function runDeterministicLint(text, opts = {}) {
   const src = String(text || '');
   const hits = [];
 
-  for (const phrase of AI_CLICHES) {
-    const cnt = src.split(phrase).length - 1;
-    if (cnt > 0) hits.push({ type: 'ai_flavor', severity: cnt >= 2 ? 'high' : 'med', token: phrase, count: cnt, msg: `出现 AI 套话「${phrase}」×${cnt}` });
-  }
+  // 硬校验只拦真正的硬伤（现代违禁词、重复段、格式泄露、显式笔数算错、年代穿帮）；
+  // AI 套话与重复微操统一归 detectAiFlavor 评分，不再重复拦截或把普通高频词判为 fatalCount！
   for (const w of MODERN_WORDS) {
     const cnt = src.split(w).length - 1;
     if (cnt > 0) hits.push({ type: 'anachronism', severity: 'high', token: w, count: cnt, msg: `出现现代/出戏词「${w}」×${cnt}` });
   }
+  const modernComp = src.match(MODERN_COMPANY_RE);
+  if (modernComp && modernComp.length) {
+    hits.push({ type: 'anachronism', severity: 'high', token: modernComp[0], count: modernComp.length, msg: `出现现代商业词「${modernComp[0]}」×${modernComp.length}（历史专名“东印度公司”除外）` });
+  }
   for (const w of SOFT_MODERN_WORDS) {
     const cnt = src.split(w).length - 1;
-    if (cnt > 0) hits.push({ type: 'anachronism', severity: 'low', token: w, count: cnt, msg: `轻度现代词「${w}」×${cnt}（如出现在古代对白中请替换；现代前世视角内可酌情保留）` });
-  }
-  for (const prop of REPEAT_PROPS) {
-    const m = src.match(prop.re);
-    const cnt = m ? m.length : 0;
-    if (cnt > prop.max) {
-      hits.push({ type: 'repeat', severity: 'med', token: prop.label, count: cnt, msg: `重复动作「${prop.label}」出现 ${cnt} 次（建议 ≤${prop.max}）` });
-    }
+    if (cnt > 0) hits.push({ type: 'anachronism', severity: 'low', token: w, count: cnt, msg: `轻度现代词「${w}」×${cnt}（如出现在古代对白中请替换；前世视角内可酌情保留）` });
   }
 
   // 检测重复或高度相似的整句（长度 >= 18 字）
@@ -812,17 +801,10 @@ export function runDeterministicLint(text) {
     hits.push({ type: 'format', severity: 'high', token: engLeaks[0], count: engLeaks.length, msg: `正文混入英文漏词「${[...new Set(engLeaks)].slice(0, 5).join(', ')}」` });
   }
 
-  // 检测“空算账/倒豆子报数字不给题目”强框
-  for (const re of EMPTY_MATH_TRICK_PATTERNS) {
-    const m = src.match(re);
-    if (m && m.length) {
-      hits.push({ type: 'logic', severity: 'high', token: '空算账跳题', count: m.length, msg: `疑似省略算账题目直接蹦答案（「${m[0].slice(0, 28)}」），必须逐笔列出真实数字供读者心算` });
-    }
-  }
-
-  // 校验句内“X笔…Y笔…共Z笔/个”显式笔数和是否一致
+  // 校验句内“X笔…Y笔…共Z笔/个”显式笔数和是否一致（排除含扣减/核销语义的句子）
   const countSentences = src.match(/[^。！？\n]{6,140}(?:总共|共计|合计|一共)\s*[一二三四五六七八九十\d]+\s*(?:笔|个数字|项)/g) || [];
   for (const sent of countSentences) {
+    if (/核销|扣除|减去|去掉|抵扣|删去|冲抵|少[算了]/.test(sent)) continue;
     const totM = sent.match(/(?:总共|共计|合计|一共)\s*([一二三四五六七八九十\d]+)\s*(?:笔|个数字|项)/);
     if (!totM) continue;
     const declared = cnNumToInt(totM[1]);
@@ -836,9 +818,13 @@ export function runDeterministicLint(text) {
     }
   }
 
-  // 明显年代错乱器物/人物检测
+  // 明显年代错乱器物/人物检测（若已知章节年份则按年份判定；否则结合正文开篇年份判定，避开回忆旧事误报）
+  const yearNum = Number(opts && opts.year) || 0;
+  const headDateSample = src.slice(0, 300);
   for (const rule of ANACHRONISM_WATCH) {
-    if (src.includes(rule.token) && rule.when.test(src)) {
+    if (!src.includes(rule.token)) continue;
+    const triggered = yearNum ? yearNum <= rule.maxYear : rule.when.test(headDateSample);
+    if (triggered) {
       hits.push({ type: 'anachronism', severity: rule.severity, token: rule.token, count: 1, msg: rule.msg });
     }
   }
@@ -937,21 +923,18 @@ export async function reviewChapterDraft({ project, ch, writeContext, plan, draf
   const system =
     `你是长篇历史小说《${project.title}》的毒舌金牌审校主编（只抓真硬伤与真无聊处，不吹捧、不乱删好笑鲜活的土味比喻和烟火句子）。` +
     '你的职责是逐条严查：\n' +
-    '1）前后矛盾与逻辑硬伤；\n' +
-    '2）**权限与利益链串台（high）**：检查谁管哪口锅——商人能否查官府内部账？把柄/靠山有没有用反？\n' +
-    '3）**跳题空算与笔数算错（high）**：凡考校/模拟账/对账戏，是否只说“报了一串数字”却不写出具体题目直接给答案？逐笔加减及银钱/利率是否真算平？\n' +
-    '4）**能力超标与人设失真（med/high）**：新手有没有被写成超人速记机？严防把崔源写懦弱或清高圣人；\n' +
-    '5）**跨章事实张冠李戴（high）**：钱从哪挣的、谁欠谁多少、日期/航程/物件归属是否严格对照写作包；\n' +
-    '6）**对白失真（dialogue）**：牛头不对马嘴、打哑谜、配角沦为只会问“多大/那怎么办”的捧哏问答机，或借角色嘴直接念大纲；\n' +
-    '7）**深层结构性 AI 味与人设标签复读（ai_flavor）**：碎片回车装酷段、旁白自问自答、PPT式分条排比汇报、无信息量动作复读、破折号过多、文艺金句结尾；**以及每章硬把日常/人情/恩怨往“会算账/账本/记账/摸算盘”上强套的口号化写法**（精通数字金融必须靠洞察价差/损耗/筹码自然体现，绝不反复强调自己会算账）；\n' +
-    '8）**枯燥无阅读兴趣（boring / hook）**：开篇报日期天气不入戏、整段主角孤坐算账无人交锋、对手毫无私心阻力、缺市井烟火与冷幽默反差、章末软趴趴或用金句总结而非具体悬念钩子；\n' +
-    '9）**章末无谓呻吟/心理独白（ending_sigh）**：事件已经收束，章末却还硬补一句主角的叹气、感慨、决心、反问或心理总结（如“他叹了口气”“他心里清楚”“这世道……”“这条路还长”之类），读完像无病呻吟；章末应停在具体动作、突发异变、露馅危机或一句带刺短话上。\n' +
-    '10）**通篇算账腔/银钱念经（ledger_talk）**：人物张嘴就是“算账/还账/欠账/这笔账/多少两/几成利”，旁白动辄“折银几钱、合多少文、划不划算”，整章像账房流水。银子只在关键处亮一两次，其余要靠动作、气氛、对话藏着的人物关系推进；发现满篇银钱话题，标 med 或 high 并指明怎么改成活人话。\n' +
-    '11）**每章清点资产清单（asset_ledger）**：每章开头或结尾机械盘点主角身上还有多少银子、铜钱、碎银、当票、算盘、账簿、欠谁多少，像账本封面。只在剧情要用到钱时才提一句，其余大差不差、前后不差太多即可；反复报清单就标 med 并指出删哪句。\n' +
+    '1）**前后矛盾与逻辑硬伤（logic/continuity）**：对照写作包核查时间、地点、物权归属、人物已知信息、伤病状态与势力立场是否自洽；\n' +
+    '2）**数字与工艺硬伤（logic）**：若本章有对账/交易/工坊耗料戏，加减换算是否算平、工艺试错是否符合《晚明》式渐进逻辑（有匠人/物料/成本）；\n' +
+    '3）**人设与底牌失真（continuity）**：严防把主角写懦弱、憋屈或清高圣人（他外冷内护短、该自肥必自肥；若写作包显示他身边已有亲卫/匠师/硬货却被写成无助穷书生任人欺负，标 med 指出），也防配角降智或工具化；\n' +
+    '4）**对白失真（dialogue）**：答非所问、打哑谜、配角沦为只会问“多大/那怎么办”的捧哏问答机，或借角色嘴直接念大纲；\n' +
+    '5）**深层结构性 AI 味（ai_flavor）**：碎片回车装酷段、旁白自问自答、PPT式分条排比汇报、无信息量动作复读、破折号过多、文艺金句结尾；\n' +
+    '6）**爽点不足 / 憋屈 / 套路重复 / 字数不足（boring / hook）**：开篇报日期天气不入戏、整章只憋屈挨打或光聊天记账无任何即时兑付/实利落袋、又用老套路“掏账本算数字”强行翻盘、缺现场烟火与对手破防反应、章末软趴趴；若整章成稿低于 3000 汉字，标 med 提醒扩实冲突与现场质感；\n' +
+    '7）**章末无谓呻吟（ending_sigh）**：事件已收束却在末尾硬补叹气、感慨、决心或心理总结，应停在具体动作、突发异变或带刺短话上；\n' +
+    '8）**非金融章硬套算账腔/打卡清点家底（ledger_talk / asset_ledger）**：正常商战、对账、筹资章可以自然谈银钱与条款；但非算账日常/动作/工坊章若满篇强扯“这笔账/折银几钱”或每章打卡式盘点主角随身几两几文、当票算盘，标 med 指出删改处。\n' +
     '只输出 JSON，不要解释。';
 
   const user =
-    `【参考基准（章节写作包，一切以此为准）】\n${String(writeContext || '').slice(0, 6000)}\n` +
+    `【参考基准（章节写作包，一切以此为准）】\n${String(writeContext || '').slice(0, 9500)}\n` +
     (plan ? `\n【本章原定戏剧脚本】\n${String(plan).slice(0, 1500)}\n` : '') +
     `\n【代码预扫描结果】\n${formatLintSummary(lint)}\n${formatAiFlavor(af)}\n${formatEngagement(eng)}\n` +
     `\n【待审稿正文（${ch ? ch.title : '本章'}，约 ${lint.wordCount} 字）】\n<<<正文开始>>>\n${clippedDraft}\n<<<正文结束>>>\n\n` +
@@ -1019,7 +1002,9 @@ export async function repairDraft({ project, draft, review, writeContext }) {
     issueLines.push(`- [代码扫描/${h.type}] ${h.msg}`);
   });
 
-  const hasStyleOrBoring = highAndMed.some((x) => ['ai_flavor', 'boring', 'hook', 'dialogue'].includes(x.type));
+  const hasStyleOrBoring = highAndMed.some((x) =>
+    ['ai_flavor', 'boring', 'hook', 'dialogue', 'ending_sigh', 'ledger_talk', 'asset_ledger'].includes(x.type)
+  );
   const src = String(draft || '').trim();
   const out = await chat({
     model: aiModels().write,
@@ -1027,24 +1012,24 @@ export async function repairDraft({ project, draft, review, writeContext }) {
       {
         role: 'system',
         content:
-          `你是长篇历史小说《${project.title}》的金牌修稿主编。任务：做**精准外科手术式修稿**——只改下方清单指出的逻辑矛盾、数字错误、结构性 AI 腔（碎片回车、自问自答、捧哏问答、PPT汇报、文艺金句结尾）和平淡无趣处。` +
+          `你是长篇历史小说《${project.title}》的金牌修稿主编。任务：做**精准外科手术式修稿**——只改下方清单指出的逻辑矛盾、数字错误、结构性 AI 腔和平淡无趣处。` +
           '保留原文中写得鲜活好笑、有烟火气的段落、情节顺序和字数量级，**严禁把有意思的土味比喻和市井损话修成干巴巴的白开水！** 直接输出修改后的完整纯文本正文，段间空行，不要任何解释、标题或标记。',
       },
       {
         role: 'user',
         content:
-          `【硬事实基准（节选）】\n${String(writeContext || '').slice(0, 5000)}\n\n` +
+          `【硬事实基准（节选）】\n${String(writeContext || '').slice(0, 8500)}\n\n` +
           `【必须逐条修复的问题清单】\n${issueLines.join('\n')}\n\n` +
           `【原文（约 ${countWords(src)} 字）】\n<<<原文开始>>>\n${src.slice(0, 12000)}\n<<<原文结束>>>\n\n` +
           '改稿铁律：\n' +
-          '1. 修逻辑/数字时严格对齐基准；涉及“跳题空算/笔数不平”必须补出真实可验算的具体数字并核平；涉及“权限串台”必须把商人与官府两条线拆清。\n' +
-          '2. 修 AI 腔（ai_flavor）时：把装酷碎片短段合并成扎实的长短交错段；把旁白自问自答改成人和人的试探动作；把“——”提纲段和 PPT 排比改成现场细节；把章末文艺金句改成突发异变或带刺短句；章末若多补一句叹气、感慨或心理独白，直接删掉，停回具体动作或带刺短话上。\n' +
-          '3. 修枯燥/对白（boring/dialogue/hook）时：给配角加上真实私心与小动作，别让他当捧哏问句机；补足市井烟火物件或一句冷幽默反差，让对话直接顶回、藏话、带刺。\n' +
-          '4. 严禁通过删段落或大幅缩水字数来偷懒（改后字数不少于原文 88%）。直接输出完整正文。',
+          '1. 修逻辑/数字/连续性时严格对齐基准；如涉及算账或耗料戏须核平细目。\n' +
+          '2. 修 AI 腔（ai_flavor / ending_sigh / ledger_talk / asset_ledger）时：合并装酷碎片短段为扎实自然段，删掉旁白自问自答、PPT排比、章末文艺金句或多余叹气/心理独白，去掉非算账场景里强塞的家底清单与算账口号。\n' +
+          '3. 修枯燥/对白（boring/dialogue/hook）时：给配角加上真实私心与小动作，补足现场烟火物件或冷幽默反差，让对话直接接茬带刺。\n' +
+          '4. 严禁通过删段落或大幅缩水字数偷懒（改后字数不少于原文 88%）。直接输出完整正文。',
       },
     ],
     temperature: hasStyleOrBoring ? 0.55 : 0.35,
-    frequencyPenalty: hasStyleOrBoring ? 0.2 : 0,
+    frequencyPenalty: hasStyleOrBoring ? 0.12 : 0,
     maxTokens: Math.min(8192, Math.max(2400, Math.round(countWords(src) * 2.1) + 400)),
     timeoutMs: 180000,
   });
@@ -1053,7 +1038,7 @@ export async function repairDraft({ project, draft, review, writeContext }) {
   if (!fixed || countWords(fixed) < countWords(src) * 0.72) {
     return { content: src, repaired: false, usage: out.usage, skippedReason: '修稿结果长度异常，已保留原稿' };
   }
-  return { content: fixed, repaired: true, usage: out.usage, model: out.model, lintAfter: runDeterministicLint(fixed) };
+  return { content: fixed, repaired: true, usage: out.usage, model: out.model, lintAfter: runDeterministicLint(fixed, { era: project.era }) };
 }
 
 /* ================================================================
@@ -1080,7 +1065,7 @@ export async function extractStateSnapshot({ project, ch, prevSnapshot, text }) 
           (prevSnapshot ? `\n【上一章结束时的旧快照（在此基础上继承并更新变化项）】\n${JSON.stringify(prevSnapshot)}\n` : '') +
           `\n【本章正文】\n<<<正文开始>>>\n${clipped}\n<<<正文结束>>>\n\n` +
           '请输出本章结束时的最新 JSON 事实快照（精炼准确，最多列 8 位本章相关核心人物，每项短句）：\n' +
-          '{"time":"本章结束时的具体时间/时辰（如 天启二年夏 日中）","location":"主角结束时具体所在地点","cashOnHand":"主角当前明确手头银钱（没写清就标 未知）","debts":["仍未还清的债务及期限（含利率如原文有写）"],"keyItems":["重要物件及当前在谁手里（如 当票-崔源怀里）"],"characters":[{"name":"姓名","status":"在场|离场|死亡","location":"位置","injuries":"伤病或无","knows":"本章确认他知道的关键信息(20字内)","wants":"他此刻最急着要的事(20字内)"}],"openCommitments":["本章立下/未兑现的约定、期限或威胁"],"summaryDelta":"用1句话说清本章结束后局面比上一章变了什么"}',
+          '{"time":"本章结束时的具体时间/时辰（如 天启三年二月十六 夜）","location":"主角结束时具体所在地点","cashOnHand":"主角当前明确手头银钱（没写清就标 未知）","debts":["仍未还清的债务及期限（已还清勿保留）"],"keyItems":["重要物件及当前在谁手里"],"assetsOrProgress":["据点/船队/工坊/兵力/工艺试错进展（无变化可留空数组）"],"characters":[{"name":"姓名","status":"在场|离场|死亡","location":"位置","injuries":"伤病或无（已痊愈填 无）","knows":"本章确认他知道的关键信息(20字内)","wants":"他此刻最急着要的事(20字内)"}],"openCommitments":["本章立下/未兑现的约定、期限或威胁"],"summaryDelta":"用1句话说清本章结束后局面比上一章变了什么"}',
       },
     ],
     temperature: 0.15,

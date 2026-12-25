@@ -409,7 +409,7 @@ function goContext() {
 
 /* ---------- AI 助手（DeepSeek） ---------- */
 const AI_TASKS = [
-  { k: 'fromSummary', label: '✦ 按脚本写整章', hint: '按高能戏剧分镜脚本写出 2500—3000 字完整章节（默认两幕连贯大戏，冲突不断、章末活钩子）', words: 2800, presets: [2500, 2800, 3000] },
+  { k: 'fromSummary', label: '✦ 按脚本写整章', hint: '按高能戏剧分镜脚本写出至少 3000 字完整章节（默认两幕连贯大戏，冲突不断、章末活钩子）', words: 3200, presets: [3000, 3200, 3500] },
   { k: 'rehearse', label: '🎭 戏台排演', hint: '先排一场 600—950 字带私心与锋芒的活人对手戏，满意后一键融进整章！彻底告别木头配角与无聊流水账', words: 0, presets: [] },
   { k: 'dramatize', label: '🔥 去AI提趣味', hint: '专治“一股AI味、枯燥像流水账”：合并碎片回车、杀自问自答、救活配角捧哏对白、补烟火反差与活钩子', words: 0, presets: [] },
   { k: 'continue', label: '按脚本续写', hint: '接当前正文继续往下演透下一幕戏', words: 1200, presets: [800, 1200, 2000, 2800] },
@@ -423,10 +423,11 @@ const WRITE_MODES = [
   { k: 'scenes', label: '精细分场（4场）', tip: '四场逐段推进+交接卡，适合多地点频繁切换章节' },
 ];
 const STYLE_PRESETS = [
-  { k: 'ming_craft', label: '本书招牌·烟火冷幽默', tip: '七月新番硬核考据 × 榴弹怕水冷幽默反差 × 贼道三痴烟火白描' },
-  { k: 'plainspoken', label: '极致白描脱水', tip: '吸收 plainspoken-writing：砍光副词泡沫与心理独白，冷硬如刀（适合危机/清算章）' },
-  { k: 'banter_rich', label: '市井群像损话', tip: '高密度鲜活群像互怼、底层小聪明与错位喜剧（适合酒肆/码头/讲价章）' },
-  { k: 'high_tension', label: '密室高压智斗', tip: '密闭空间对峙、信息差层层剥皮、算盘与律法步步紧逼（适合对账/谈判/掀桌章）' },
+  { k: 'ming_craft', label: '本书招牌·烟火冷幽默', tip: '硬核考据 × 冷幽默反差 × 晚明烟火白描（默认）' },
+  { k: 'cool_payoff', label: '强爽点·花式反杀', tip: '工艺降维 / 律法拍死 / 借刀做局 / 血性护短即时兑付，绝不憋屈、不总靠算账' },
+  { k: 'plainspoken', label: '极致白描脱水', tip: '砍光副词泡沫与心理独白，冷硬如刀（适合危机/清算/战事章）' },
+  { k: 'banter_rich', label: '市井群像损话', tip: '高密度鲜活群像互怼、底层小聪明与错位喜剧（适合酒肆/码头/讲价/收人章）' },
+  { k: 'high_tension', label: '密室高压智斗', tip: '密闭空间对峙、信息差层层剥皮、筹码与规则步步紧逼（适合对账/谈判/掀桌章）' },
 ];
 const ai = reactive({
   open: false,
@@ -440,7 +441,7 @@ const ai = reactive({
   result: '',
   error: '',
   meta: '',
-  targetWords: 2800,
+  targetWords: 3200,
   // 戏台排演参数与挂接脚本
   rehearseOpponent: '',
   rehearseConflict: '',
@@ -930,7 +931,7 @@ const discuss = reactive({
   loading: false,
   sending: false,
   input: '',
-  withLibrary: true,
+  withLibrary: false,
   messages: [],
   error: '',
   meta: '',
@@ -2153,14 +2154,8 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
             v-if="ai.packData.cache"
             class="db-chip"
             :class="{ 'pack-hit': ai.packData.cache.globalHit }"
-            :title="'大剧情资料块（设定 / 总纲切片 / 考据 / 伏笔 / 时间线 / 硬事实记忆）每 ' + ai.packData.cache.refreshEvery + ' 章重建一次；人物 / 设定 / 资料库 / 记忆 / 伏笔一改就立刻重建'"
-          >全局资料{{ ai.packData.cache.globalHit ? '缓存命中' : '本桶重建' }} · 第 {{ ai.packData.cache.rangeFrom }}—{{ ai.packData.cache.rangeTo }} 章</span>
-          <span
-            v-if="ai.packData.cache"
-            class="db-chip"
-            :class="{ 'pack-hit': ai.packData.cache.globalHit }"
-            :title="'大剧情资料块（设定 / 总纲切片 / 考据 / 伏笔 / 时间线 / 硬事实记忆）每 ' + ai.packData.cache.refreshEvery + ' 章重建一次；人物 / 设定 / 资料库 / 记忆 / 伏笔一改就立刻重建'"
-          >全局资料{{ ai.packData.cache.globalHit ? '缓存命中' : '本桶重建' }} · 第 {{ ai.packData.cache.rangeFrom }}—{{ ai.packData.cache.rangeTo }} 章</span>
+            :title="'本章资料块（设定 / 总纲切片 / 考据 / 伏笔 / 时间线 / 硬事实记忆）按章精准匹配缓存；资料更新时立刻重建'"
+          >资料块{{ ai.packData.cache.globalHit ? '缓存命中' : '已重建' }} · 第 {{ ai.packData.cache.rangeFrom }} 章</span>
           <span v-if="ai.packData.budget.dropped.length" class="db-chip warn" :title="'超预算被整节摘除：' + ai.packData.budget.dropped.join('、')">降级摘除 {{ ai.packData.budget.dropped.length }} 节</span>
           <span class="db-chip">人物卡 {{ ai.packData.stats.castCount }}</span>
           <span class="db-chip">设定 {{ ai.packData.stats.settingsPicked }}</span>

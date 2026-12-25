@@ -26,6 +26,8 @@ export function createApp() {
     res.json({
       ok: true,
       db: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
+      dbName: mongoose.connection.name || '',
+      dbHost: mongoose.connection.host || '',
       time: new Date().toISOString(),
     });
   });

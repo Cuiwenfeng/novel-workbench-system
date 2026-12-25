@@ -11,7 +11,10 @@
     "build": "npm run build --prefix client",
     "start": "npm start --prefix server",
     "seed": "npm run seed --prefix server",
-    "migrate": "npm run migrate --prefix server --"
+    "migrate": "npm run migrate --prefix server --",
+    "db:pull": "npm run db:pull --prefix server --",
+    "db:push": "npm run db:push --prefix server --",
+    "db:check": "npm run db:check --prefix server --"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

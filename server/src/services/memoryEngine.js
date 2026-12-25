@@ -211,7 +211,10 @@ export function buildTemporalLedger({ chapters = [], currentIdx = -1, castNames 
     if (Array.isArray(snap.debts)) {
       for (const d of snap.debts) {
         const key = String(d || '').trim().slice(0, 14);
-        if (key) debtsMap.set(key, `${String(d).trim()} [${chLabel}]`);
+        if (key) {
+          debtsMap.delete(key);
+          debtsMap.set(key, `${String(d).trim()} [${chLabel}]`);
+        }
       }
     }
     if (Array.isArray(snap.keyItems)) {
@@ -219,13 +222,17 @@ export function buildTemporalLedger({ chapters = [], currentIdx = -1, castNames 
         const s = String(it || '').trim();
         if (!s) continue;
         const key = s.split(/[-—:：]/)[0].trim().slice(0, 12) || s.slice(0, 12);
+        itemsMap.delete(key);
         itemsMap.set(key, `${s} [${chLabel}]`);
       }
     }
     if (Array.isArray(snap.openCommitments)) {
       for (const cm of snap.openCommitments) {
         const key = String(cm || '').trim().slice(0, 16);
-        if (key) commitmentsMap.set(key, `${String(cm).trim()} [${chLabel}]`);
+        if (key) {
+          commitmentsMap.delete(key);
+          commitmentsMap.set(key, `${String(cm).trim()} [${chLabel}]`);
+        }
       }
     }
     if (Array.isArray(snap.characters)) {
@@ -237,13 +244,17 @@ export function buildTemporalLedger({ chapters = [], currentIdx = -1, castNames 
         if (c.knows && !knows.some((k) => k.includes(c.knows))) {
           knows.push(`${c.knows}(${chLabel})`);
         }
+        // 若新快照显式标明伤病为「无」，清除旧伤病（修复伤病永不痊愈的僵尸状态）
+        const nextInjuries = c.injuries !== undefined && String(c.injuries).trim() !== ''
+          ? String(c.injuries).trim()
+          : prev.injuries || '无';
         charStateMap.set(name, {
           name,
           lastChapter: chLabel,
           lastIdx: i,
           status: c.status || prev.status || '在场',
           location: c.location || prev.location || '',
-          injuries: c.injuries && c.injuries !== '无' ? c.injuries : prev.injuries || '无',
+          injuries: nextInjuries,
           knows: knows.slice(-3),
           wants: c.wants || prev.wants || '',
         });
@@ -314,6 +325,7 @@ export function buildLayeredMemoryBlock({
   currentIdx = -1,
   queryText = '',
   castNames = [],
+  hasPrevSnapshot = false,
 } = {}) {
   if (currentIdx <= 0) return { text: '', meta: { recentCount: 0, rollingCount: 0, milestonesCount: 0, recalled: [], returningCount: 0, hasLedger: false } };
 
@@ -375,18 +387,22 @@ export function buildLayeredMemoryBlock({
   }
 
   if (ledger) {
-    // 去重 + 取最新（Map 按插入序，旧值在后来的章回被同名覆盖后位置不变 → 取尾部最新；按前 8 字去重防止同一物多种写法重复）
+    // 按前 8 字去重并保持最新更新项在尾部
     const tidyList = (arr, take, clipLen) => {
       const m = new Map();
       for (const x of arr || []) {
         const t = String(x || '').trim();
-        if (t) m.set(t.slice(0, 8), t);
+        if (t) {
+          const k = t.slice(0, 8);
+          m.delete(k);
+          m.set(k, t);
+        }
       }
       return [...m.values()].slice(-take).map((x) => (x.length > clipLen ? x.slice(0, clipLen - 1) + '…' : x));
     };
-    out.push('', '## 时序实体与认知账本（跨章累计：钱、债、关键物件、未结承诺、人物认知边界）');
-    if (ledger.latestCash) out.push(`- 主角最新银钱记录：${String(ledger.latestCash).slice(0, 96)}`);
-    if (ledger.debts.length) out.push(`- 债务与期限：${tidyList(ledger.debts, 3, 46).join('；')}`);
+    out.push('', '## 时序实体与认知账本（跨章累计：未结事项、关键物件与人物认知边界）');
+    if (!hasPrevSnapshot && ledger.latestCash) out.push(`- 主角最新银钱记录：${String(ledger.latestCash).slice(0, 96)}`);
+    if (!hasPrevSnapshot && ledger.debts.length) out.push(`- 债务与期限：${tidyList(ledger.debts, 3, 46).join('；')}`);
     if (ledger.keyItems.length) out.push(`- 关键物件：${tidyList(ledger.keyItems, 4, 36).join('；')}`);
     if (ledger.openCommitments.length) out.push(`- 未兑现约定/死线：${tidyList(ledger.openCommitments, 3, 48).join('；')}`);
     if (ledger.characters.length) {

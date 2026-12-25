@@ -168,27 +168,27 @@ function extractOutlineSlice(library, { curChNo = 0, volume = '' } = {}) {
  *      ④ 同章同数据指纹 5 分钟内复用（plan / write / review 共用一份）。
  * ================================================================ */
 export const WRITE_CTX_BUDGET = {
-  total: 10500,
+  total: 12000,
   prevTail: 1000,
-  snapshot: 780,
+  snapshot: 850,
   castMax: 6,
-  castAppearance: 34,
-  castPersonality: 26,
-  castRelations: 30,
-  castNotes: 20,
+  castAppearance: 48,
+  castPersonality: 68,
+  castRelations: 72,
+  castNotes: 52,
   castTags: 0,
   settingsMax: 3,
-  settingChars: 280,
-  outlineSliceChars: 560,
-  libMax: 1,
-  libChars: 230,
+  settingChars: 420,
+  outlineSliceChars: 1150,
+  libMax: 2,
+  libChars: 380,
   foreshadowMax: 4,
-  foreshadowChars: 130,
-  timelineChars: 330,
-  hardFactChars: 360,
-  ruleMemMax: 1,
-  ruleMemChars: 200,
-  styleSlice: 440,
+  foreshadowChars: 150,
+  timelineChars: 420,
+  hardFactChars: 460,
+  ruleMemMax: 2,
+  ruleMemChars: 260,
+  styleSlice: 520,
 };
 
 const CTX_CACHE = new Map();
@@ -303,31 +303,28 @@ function buildGlobalSections(G) {
     const t = String(text == null ? '' : text).trim();
     if (t) secs.push({ key, prio, text: t });
   };
-  /* 相关设定：主题词加权 + bigram 匹配，只取最相关 ≤3 条（与「写作约定」同名的去重），每条 ≤280 字 */
+  /* 相关设定：主题词加权 + bigram 匹配，取最相关 ≤3 条 */
   const hayGrams = bigrams(hay + ' ' + castHay);
-  const CORE_SETTING = /借贷|货币|物价|数据核对|行话|市井|丧葬|称谓/;
-  const convTitles = memory.filter((m) => m.type === '写作约定').map((m) => String(m.title || ''));
-  const dupByConv = (t) => convTitles.some((mt) => mt && t && mt.length >= 6 && t.length >= 6 && (t.startsWith(mt.slice(0, 8)) || mt.startsWith(t.slice(0, 8))));
+  const CORE_SETTING = /货币|物价|数据核对|行话|市井|技术攀爬/;
   const SETTING_TOPICS = [
-    { re: /银子|银两|纹银|碎银|铜钱|成色|折色|丁银|兑换|银锭|一两|十两/, kw: /银子成色|货币体系/, boost: 2.6 },
+    { re: /银子|银两|纹银|碎银|铜钱|成色|折色|丁银|兑换|银锭|一两|十两/, kw: /银子成色|货币体系|白银的流向/, boost: 2.4 },
     { re: /物价|行情|工钱|月银|米价|售价|折价|算账|对账|账目|报价|本钱|利钱/, kw: /数据核对表/, boost: 2.2 },
-    { re: /长崎|平户|日本|荷兰|红毛|佛郎机|葡萄牙|澳门|澎湖|南洋|幕府|商馆/, kw: /海外势力版图/, boost: 2.0 },
-    { re: /帆|季风|航程|水手|舵|锚|船帮|海船|福船|船板|舢板/, kw: /航海、季风与船/, boost: 2.0 },
+    { re: /长崎|平户|日本|荷兰|红毛|佛郎机|葡萄牙|澳门|澎湖|东番|赤崁|南洋|幕府|商馆|东印度/, kw: /海外势力版图/, boost: 2.2 },
+    { re: /帆|季风|航程|水手|舵|锚|船帮|海船|福船|夹板船|船板|舢板|潮汐/, kw: /航海、季风与船/, boost: 2.0 },
     { re: /行话|牙人|牙行|通事|分润|分红|股|字号/, kw: /行话|字号/, boost: 1.6 },
-    { re: /丧|出殡|棺材|暂厝|做七|灵位|守孝/, kw: /丧葬/, boost: 2.2 },
-    { re: /借|债|利息|月息|典当|当票|本息/, kw: /借贷/, boost: 1.8 },
-    { re: /衙门|县衙|税|徭役|功名|生员|典史|书办|官吏/, kw: /一条鞭法|四民|天启|天下/, boost: 1.2 },
-    { re: /市井|酒楼|茶|米|吃|穿|街|集市/, kw: /市井生活/, boost: 0.8 },
-    { re: /造[船炮]|火器|火炮|铳|炼铁|硝|硫磺/, kw: /技术攀爬/, boost: 1.4 },
+    { re: /精糖|精盐|白糖|玻璃|香皂|焦炭|高炉|炼铁|燧发|火炮|火器|火药|硝|硫磺|蒸汽|工坊|兵工|船坞|造[船炮]|铁匠|膛床/, kw: /技术攀爬/, boost: 2.4 },
+    { re: /借|债|利息|月息|典当|当票|本息/, kw: /借贷/, boost: 1.6 },
+    { re: /衙门|县衙|税|徭役|功名|生员|典史|书办|官吏|律法|大明律/, kw: /一条鞭法|四民|天启|天下/, boost: 1.3 },
+    { re: /丧|出殡|棺材|暂厝|做七|灵位|守孝/, kw: /丧葬/, boost: 1.2 },
+    { re: /市井|酒楼|酒肆|茶|米|吃|穿|街|集市/, kw: /市井生活/, boost: 0.9 },
   ];
   const scored = settings
-    .filter((st) => !dupByConv(String(st.title || '')))
     .map((st) => {
       let score = 0;
       const title = String(st.title || '');
       for (const g of bigrams(title)) if (hayGrams.has(g)) score += 0.8;
       if (hay.includes(title)) score += 3;
-      if (CORE_SETTING.test(title)) score += 0.5;
+      if (CORE_SETTING.test(title)) score += 0.4;
       for (const t of SETTING_TOPICS) if (t.re.test(hay) && t.kw.test(title)) score += t.boost;
       return { s: st, score };
     })
@@ -361,7 +358,7 @@ function buildGlobalSections(G) {
     addSec('outlineSlice', 2, lines.join('\n'));
   }
 
-  /* 相关资料库考据：只取 1 条 */
+  /* 相关资料库考据：按关键词与标签动态联想，不锁死早章地域 */
   const libCandidates = library.filter((l) => l.category !== '大纲' && (l.excerpt || '').length <= 8000);
   const libScored = libCandidates
     .map((l) => {
@@ -373,8 +370,6 @@ function buildGlobalSections(G) {
         if (hay.includes(t)) score += 3;
       }
       if (hay.includes(title.slice(0, 4))) score += 2;
-      if (curChNo > 0 && curChNo <= 18 && /松江府|功名司法/.test(title)) score += 2;
-      if (curChNo >= 18 && curChNo <= 30 && /福船|海禁|月港|朱印船|长崎/.test(title + tags)) score += 1.5;
       return { l, score };
     })
     .filter((x) => x.score >= 2)
@@ -406,10 +401,21 @@ function buildGlobalSections(G) {
     addSec('foreshadow', 2, lines.join('\n'));
   }
 
-  /* 时间线锚点（总字数 ≤ timelineChars） */
+  /* 时间线锚点（动态解析公元年份及明清年号，不再写死 1621—1625） */
   const storyPrev = timeline.filter((x) => ['正文', '摘要'].includes(x.source) && x.chapterId && prevCh && x.chapterId === prevCh.id);
-  const yearHits = [...new Set([...hay.matchAll(/(16[2-6]\d)/g)].map((m) => Number(m[1])))];
-  const refYears = yearHits.length ? yearHits : curChNo > 0 && curChNo <= 30 ? [1621, 1622, 1623, 1624] : [1621, 1622, 1623, 1624, 1625];
+  const eraYears = [];
+  const cnYr = (s) => {
+    const map = { 元: 1, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12, 十三: 13, 十四: 14, 十五: 15, 十六: 16, 十七: 17 };
+    return map[s] || Number(s) || 0;
+  };
+  for (const m of hay.matchAll(/(天启|崇祯|顺治|永历|康熙)(元|十[一二三四五六七]?|[一二三四五六七八九\d]+)年/g)) {
+    const base = { 天启: 1620, 崇祯: 1627, 顺治: 1643, 永历: 1646, 康熙: 1661 }[m[1]] || 0;
+    const n = cnYr(m[2]);
+    if (base && n) eraYears.push(base + n);
+  }
+  if (/弘光/.test(hay)) eraYears.push(1645);
+  const yearHits = [...new Set([...[...hay.matchAll(/(16[2-6]\d)/g)].map((m) => Number(m[1])), ...eraYears])];
+  const refYears = yearHits.length ? yearHits : [1622, 1623, 1624, 1625];
   const hist = timeline.filter((x) => {
     if (['正文', '摘要'].includes(x.source)) return false;
     const txt = String(x.date || '') + String(x.title || '');
@@ -430,10 +436,18 @@ function buildGlobalSections(G) {
     addSec('timeline', 3, lines.join('\n'));
   }
 
-  /* 硬事实清单 + 剧情决策记忆（替代原先的「状态记忆 + 3 条规则记忆」，避免与快照/账本重复） */
+  /* 硬事实清单 + 相关剧情决策记忆（按与本章文本的相关度动态挑选，不硬编码排除） */
   {
     const hardFactMem = memory.filter((m) => /硬事实|清单/.test(String(m.title || '')));
-    const ruleMem = memory.filter((m) => m.type === '剧情决策' && !/核心台词|女主/.test(String(m.title || '')));
+    const ruleMem = memory
+      .filter((m) => m.type === '剧情决策')
+      .map((m) => {
+        let sc = /红线/.test(String(m.title || '') + String(m.tags || '')) ? 1.5 : 0.5;
+        for (const g of bigrams(String(m.title || '') + ' ' + String(m.tags || ''))) if (hayGrams.has(g)) sc += 0.6;
+        return { m, sc };
+      })
+      .sort((a, b) => b.sc - a.sc)
+      .map((x) => x.m);
     const picked = [
       ...hardFactMem.slice(0, 1).map((m) => ({ m, text: clipHeadTail(m.content, B.hardFactChars) })),
       ...ruleMem.slice(0, B.ruleMemMax).map((m) => ({ m, text: clipStr(m.content, B.ruleMemChars) })),
@@ -549,31 +563,39 @@ export function buildChapterPack(project, data, { chapterId = '', extraText = ''
         .map((s) => s.replace(/（[^）]*）|\([^)]*\)/g, '').trim())
         .filter(Boolean)
     : [];
+  const volNumMap = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6 };
+  const curVolM = String((project && project.volume) || '').match(/卷([一二三四五六\d])/);
+  const curVolNo = curVolM ? volNumMap[curVolM[1]] || Number(curVolM[1]) || 1 : 1;
   const parseFirstChNo = (fc) => {
     const s = String(fc || '');
-    if (/不可出场|卷[二三四五六]/.test(s) && !/^第\s*\d+\s*章/.test(s))
-      return { v1No: null, blocked: /不可出场/.test(s), laterVol: /卷[二三四五六]/.test(s), mentionOnly: /被提及|仅提及|襁褓/.test(s) };
+    const vm = s.match(/卷([一二三四五六\d])/);
+    const targetVol = vm ? volNumMap[vm[1]] || Number(vm[1]) || 0 : 0;
+    const laterVol = targetVol > curVolNo;
+    if (/不可出场/.test(s) || (laterVol && !/^第\s*\d+\s*章/.test(s)))
+      return { v1No: null, blocked: /不可出场/.test(s), laterVol, mentionOnly: /被提及|仅提及|襁褓/.test(s) };
     const m = s.match(/第\s*(\d+)\s*章/);
-    return { v1No: m ? Number(m[1]) : null, blocked: /不可出场/.test(s), laterVol: false, mentionOnly: /被提及|仅提及|襁褓/.test(s) };
+    return { v1No: m ? Number(m[1]) : null, blocked: /不可出场/.test(s), laterVol, mentionOnly: /被提及|仅提及|襁褓/.test(s) };
   };
 
   const castScored = [];
   const holdBack = [];
   for (const c of characters) {
-    const names = [c.name, c.alias].map((n) => String(n || '').trim()).filter(Boolean);
+    const names = [c.name, ...String(c.alias || '').split(/[\/、,，；;\s]+/)]
+      .map((n) => String(n || '').replace(/（[^）]*）|\([^)]*\)/g, '').trim())
+      .filter((n) => n.length >= 2);
     const isMain = /主角/.test(String(c.role || ''));
     const inExplicit = explicitNames.some((en) => names.some((n) => n === en || n.includes(en) || en.includes(n)));
     const inCur = names.some((n) => curTitle.includes(n) || curSum.includes(n) || String(extraText || '').includes(n));
     const inPrev = names.some((n) => prevTail.includes(n));
     const meta = parseFirstChNo(c.firstChapter);
     const isDebut = curChNo > 0 && meta.v1No === curChNo;
-    const isSoon = curChNo > 0 && meta.v1No && curChNo < meta.v1No && curChNo <= 30;
+    const isSoon = curChNo > 0 && meta.v1No && curChNo < meta.v1No;
 
     if (meta.blocked) {
       if (inCur || inExplicit) holdBack.push(`${c.name}（史实铁律：不可正面出场，仅可提及）`);
       continue;
     }
-    if (curChNo > 0 && curChNo <= 30 && meta.laterVol && !inExplicit) {
+    if (meta.laterVol && !inExplicit) {
       if (inCur) holdBack.push(`${c.name}（首次登场在${c.firstChapter}，本章仅可远景提及，不得提前现身）`);
       continue;
     }
@@ -620,14 +642,13 @@ export function buildChapterPack(project, data, { chapterId = '', extraText = ''
     addSec('cast', 1, lines.join('\n'));
   }
 
-  /* 大剧情资料块：跨章缓存（默认每 5 章重建一次；大剧情资料有更新立即重建，见 PACK_GLOBAL_REFRESH_EVERY / onDataRev） */
+  /* 大剧情资料块：按本章精准匹配并做单章指纹缓存（不再跨 5 章混用他章总纲切片/伏笔/时间线） */
   const globalSig = globalSigOf(project, data);
-  const refreshEvery = packGlobalRefreshEvery();
-  const bucket = globalBucketOf(curChNo);
-  const anchorOrder = bucket * refreshEvery + 1;
+  const refreshEvery = 1;
+  const anchorOrder = curChNo || 1;
   const castHay = cast.map(({ c: x }) => (x.name || '') + (x.role || '')).join(' ');
   const castNames = cast.map(({ c: x }) => x.name).filter(Boolean);
-  const gKey = `${globalSig}|${bucket}`;
+  const gKey = `${globalSig}|ch:${curChNo || idx}`;
   let gBlock = GLOBAL_BLOCK_CACHE.get(gKey);
   let globalHit = false;
   if (gBlock) {
@@ -650,6 +671,7 @@ export function buildChapterPack(project, data, { chapterId = '', extraText = ''
     currentIdx: idx,
     queryText: queryForRecall,
     castNames,
+    hasPrevSnapshot: !!prevSnap,
   });
   if (layeredMem.text) addSec('layered', 2, layeredMem.text);
 
@@ -668,15 +690,14 @@ export function buildChapterPack(project, data, { chapterId = '', extraText = ''
     addSec('hardRules', 0, lines.join('\n'));
   }
 
-  /* 文风标杆切片（1 段，≤460 字） */
+  /* 文风标杆切片（1 段，≤520 字） */
   const styleProfile = buildStyleProfile(chapters, { excludeId: chapterId, sampleChars: B.styleSlice });
   if (styleProfile && styleProfile.exemplar) {
-    const pct = styleProfile.histPct || [15, 22, 26, 24, 13];
     addSec(
       'style',
       4,
       [
-        '## 文风标杆切片（只学节奏、对话接茬、市井质感与长短段呼吸，禁止照抄其中句子、人名、物件和情节）',
+        '## 文风标杆切片（只学节奏、对话接茬、烟火质感与长短段呼吸，禁止照抄其中句子、人名、物件和情节）',
         '<<<标杆名场面开始>>>',
         styleProfile.exemplar,
         '<<<标杆名场面结束>>>',
@@ -742,10 +763,10 @@ export function buildChapterPack(project, data, { chapterId = '', extraText = ''
     },
     cache: {
       refreshEvery,
-      bucket,
+      bucket: curChNo || 1,
       anchorOrder,
       rangeFrom: anchorOrder,
-      rangeTo: anchorOrder + refreshEvery - 1,
+      rangeTo: anchorOrder,
       globalHit,
       globalBuiltAt: gBlock.at || now,
       globalSig,

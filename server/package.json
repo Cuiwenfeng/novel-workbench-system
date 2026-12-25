@@ -8,7 +8,10 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "seed": "node src/seed-cli.js",
-    "migrate": "node src/migrate.js"
+    "migrate": "node src/migrate.js",
+    "db:pull": "node src/migrate.js --pull",
+    "db:push": "node src/migrate.js --push",
+    "db:check": "node src/migrate.js --check"
   },
   "dependencies": {
     "cors": "^2.8.5",

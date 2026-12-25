@@ -1,7 +1,5 @@
 // 上下文包 / 导出文本的拼装逻辑（服务端）
 import { countWords, dateStr } from '../utils.js';
-import { buildStyleProfile } from './qualityGate.js';
-import { buildLayeredMemoryBlock } from './memoryEngine.js';
 
 export const DEFAULT_MODS = {
   meta: true,
@@ -110,7 +108,8 @@ export function buildContextText(project, data, { chapterId = '', mods = DEFAULT
 
   if (mods.memSummaries) {
     const sm = memory.filter((x) => x.type === '章节摘要');
-    const chSums = chapters.filter((c) => String(c.summary || '').trim());
+    // 若已勾选 mods.chapters，章节摘要会在下方章节目录输出，此处只输出记忆库里的阶段/硬事实摘要，避免重复两遍
+    const chSums = mods.chapters ? [] : chapters.filter((c) => String(c.summary || '').trim());
     if (chSums.length || sm.length) {
       section('章节摘要记忆（写后剧情进展）');
       chSums.forEach((c) => out.push(`- ${c.title}：${String(c.summary).replace(/\s+/g, ' ').trim()}`));
