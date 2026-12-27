@@ -227,6 +227,14 @@ code{font-family:var(--font-mono);color:var(--cyan)}
 .chapter-body-md .md-editor-content .cm-editor .cm-placeholder{color:var(--dim);font-style:italic}
 .chapter-body-md .md-editor-content .cm-editor .cm-scroller{font-family:inherit}
 .chapter-body-md .md-editor .md-editor-footer{background:rgba(10,16,28,.55);border-top:1px solid var(--line)}
+/* 全屏模式（浏览器全屏 / 屏幕全屏）：上面的透明底色规则在全屏时会透出底层页面造成文字重叠，这里恢复不透明底色 */
+.chapter-body-md .md-editor.md-editor-fullscreen{background:linear-gradient(180deg,#0b1322 0%,#070b14 100%) !important;border:none !important}
+.chapter-body-md .md-editor.md-editor-fullscreen .md-editor-toolbar-wrapper{background:#0b1322;border-bottom:1px solid var(--line)}
+.chapter-body-md .md-editor.md-editor-fullscreen .md-editor-content{background:#08101d}
+.chapter-body-md .md-editor.md-editor-fullscreen .md-editor-content .cm-editor{background:#08101d}
+.chapter-body-md .md-editor.md-editor-fullscreen .md-editor-input-wrapper{background:#08101d}
+.chapter-body-md .md-editor.md-editor-fullscreen .md-editor-footer{background:#0b1322;border-top:1px solid var(--line)}
+.chapter-body-md .md-editor.md-editor-fullscreen .md-editor-catalog{background:#0a1222;border-left:1px solid var(--line)}
 .summary-box{margin-top:10px;display:flex;flex-direction:column;gap:5px}
 .summary-box label{font-size:11.5px;color:var(--muted);letter-spacing:.06em}
 .chapter-summary{resize:vertical;background:rgba(5,9,18,.5);border:1px solid var(--line);border-radius:10px;color:#c9daef;padding:10px 14px;font-size:13px;line-height:1.7;outline:none;font-family:inherit;height:72px;min-height:52px}
