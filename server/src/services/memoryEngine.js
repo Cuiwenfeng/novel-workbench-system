@@ -186,6 +186,8 @@ export function recallCrossChapterPassages({
 export function buildTemporalLedger({ chapters = [], currentIdx = -1, castNames = [] } = {}) {
   if (currentIdx <= 0) return null;
   const prior = chapters.slice(0, currentIdx);
+  // 快照距当前章超过 6 章即视为过期：绝不把几十章前的旧状态当“当前状态”喂给模型（长书漂移元凶）
+  const FRESH_WINDOW = 6;
 
   let latestTime = '';
   let latestLocation = '';
@@ -195,12 +197,14 @@ export function buildTemporalLedger({ chapters = [], currentIdx = -1, castNames 
   const itemsMap = new Map();
   const commitmentsMap = new Map();
   const charStateMap = new Map(); // name -> { lastChapter, lastIdx, status, location, injuries, knows[], wants }
+  let lastSnapIdx = -1;
 
   // A) 从历史 stateSnapshot 沿时间轴累计状态
   for (let i = 0; i < prior.length; i++) {
     const ch = prior[i];
     const snap = ch && ch.stateSnapshot && typeof ch.stateSnapshot === 'object' ? ch.stateSnapshot : null;
     if (!snap) continue;
+    lastSnapIdx = i;
     const chLabel = ch.title || `第${i + 1}章`;
     if (snap.time) latestTime = `${snap.time}（${chLabel}）`;
     if (snap.location) latestLocation = `${snap.location}（${chLabel}）`;
@@ -208,32 +212,24 @@ export function buildTemporalLedger({ chapters = [], currentIdx = -1, castNames 
       latestCash = snap.cashOnHand;
       latestCashChapter = chLabel;
     }
-    if (Array.isArray(snap.debts)) {
-      for (const d of snap.debts) {
-        const key = String(d || '').trim().slice(0, 14);
-        if (key) {
-          debtsMap.delete(key);
-          debtsMap.set(key, `${String(d).trim()} [${chLabel}]`);
-        }
-      }
+    // 期限/物件/约定：每份快照都是完整状态表（已清掉的不会再列），必须以最新快照整表覆盖，
+    // 否则旧数据只增不减，早已还清的债务、已丢的物件会永远挂在账本上误导模型。
+    debtsMap.clear();
+    for (const d of Array.isArray(snap.debts) ? snap.debts : []) {
+      const s = String(d || '').trim();
+      if (s) debtsMap.set(s.slice(0, 14), `${s} [${chLabel}]`);
     }
-    if (Array.isArray(snap.keyItems)) {
-      for (const it of snap.keyItems) {
-        const s = String(it || '').trim();
-        if (!s) continue;
-        const key = s.split(/[-—:：]/)[0].trim().slice(0, 12) || s.slice(0, 12);
-        itemsMap.delete(key);
-        itemsMap.set(key, `${s} [${chLabel}]`);
-      }
+    itemsMap.clear();
+    for (const it of Array.isArray(snap.keyItems) ? snap.keyItems : []) {
+      const s = String(it || '').trim();
+      if (!s) continue;
+      const key = s.split(/[-—:：]/)[0].trim().slice(0, 12) || s.slice(0, 12);
+      itemsMap.set(key, `${s} [${chLabel}]`);
     }
-    if (Array.isArray(snap.openCommitments)) {
-      for (const cm of snap.openCommitments) {
-        const key = String(cm || '').trim().slice(0, 16);
-        if (key) {
-          commitmentsMap.delete(key);
-          commitmentsMap.set(key, `${String(cm).trim()} [${chLabel}]`);
-        }
-      }
+    commitmentsMap.clear();
+    for (const cm of Array.isArray(snap.openCommitments) ? snap.openCommitments : []) {
+      const s = String(cm || '').trim();
+      if (s) commitmentsMap.set(s.slice(0, 16), `${s} [${chLabel}]`);
     }
     if (Array.isArray(snap.characters)) {
       for (const c of snap.characters) {
@@ -262,6 +258,19 @@ export function buildTemporalLedger({ chapters = [], currentIdx = -1, castNames 
     }
   }
 
+  // 快照断层保护：最近 FRESH_WINDOW 章内没有更新过快照 → 全局状态（时间/地点/银钱/债务/物件/约定）一律不当“当前”输出
+  const fresh = lastSnapIdx >= 0 && currentIdx - lastSnapIdx <= FRESH_WINDOW;
+  if (!fresh) {
+    latestTime = '';
+    latestLocation = '';
+    latestCash = '';
+    latestCashChapter = '';
+    debtsMap.clear();
+    itemsMap.clear();
+    commitmentsMap.clear();
+  }
+  const freshChars = [...charStateMap.values()].filter((c) => fresh && currentIdx - c.lastIdx <= FRESH_WINDOW);
+
   // B) 扫描本章出场但隔了 >= 3 章未露面的角色：定位他们“上次出场在哪章 + 当时一句原境”
   const returningChars = [];
   for (const name of castNames || []) {
@@ -280,7 +289,8 @@ export function buildTemporalLedger({ chapters = [], currentIdx = -1, castNames 
     }
     const gap = lastSeenIdx >= 0 ? currentIdx - lastSeenIdx : -1;
     const snapInfo = charStateMap.get(name) || null;
-    if (gap >= 3 || (snapInfo && currentIdx - snapInfo.lastIdx >= 2)) {
+    const snapFresh = !!snapInfo && currentIdx - snapInfo.lastIdx <= FRESH_WINDOW && currentIdx - snapInfo.lastIdx >= 2;
+    if (gap >= 3 || snapFresh) {
       returningChars.push({
         name,
         lastSeenChapter: lastSeenIdx >= 0 ? prior[lastSeenIdx].title : snapInfo ? snapInfo.lastChapter : '',
@@ -296,18 +306,20 @@ export function buildTemporalLedger({ chapters = [], currentIdx = -1, castNames 
     debtsMap.size ||
     itemsMap.size ||
     commitmentsMap.size ||
-    charStateMap.size ||
+    freshChars.length ||
     returningChars.length;
   if (!hasAny) return null;
 
   return {
+    fresh,
+    lastSnapChapter: lastSnapIdx >= 0 ? (prior[lastSnapIdx].title || `第${lastSnapIdx + 1}章`) : '',
     latestTime,
     latestLocation,
     latestCash: latestCash ? `${latestCash}（最近更新：${latestCashChapter}）` : '',
     debts: [...debtsMap.values()].slice(-6),
     keyItems: [...itemsMap.values()].slice(-8),
     openCommitments: [...commitmentsMap.values()].slice(-6),
-    characters: [...charStateMap.values()].filter((c) => !castNames.length || castNames.includes(c.name)).slice(0, 10),
+    characters: freshChars.filter((c) => !castNames.length || castNames.includes(c.name)).slice(0, 10),
     returningChars: returningChars.slice(0, 6),
   };
 }

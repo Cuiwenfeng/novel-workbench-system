@@ -2,6 +2,7 @@
 //
 // 快捷用法（读取 server/.env 的 MONGODB_LOCAL_URI / MONGODB_CLOUD_URI）：
 //   线上 → 本地（拉取）：  npm run db:pull      （或 node src/migrate.js --pull）
+//   线上 → 本地（合并）：  npm run db:merge     （或 node src/migrate.js --merge，按 _id 合并，保留本地独有文档）
 //   本地 → 线上（推送）：  npm run db:push      （或 node src/migrate.js --push）
 //   比对本地与线上差异：   npm run db:check     （或 node src/migrate.js --check）
 //   强制覆盖（跳过保护）： npm run db:push -- --force
@@ -44,12 +45,13 @@ function arg(name, def = '') {
 
 const isPull = process.argv.includes('--pull');
 const isPush = process.argv.includes('--push');
+const isMerge = process.argv.includes('--merge');
 const checkOnly = process.argv.includes('--check');
 const force = process.argv.includes('--force');
 const dbName = arg('db', 'novel_workbench');
 
-if (isPull && isPush) {
-  console.error('不能同时指定 --pull 和 --push');
+if ([isPull, isPush, isMerge].filter(Boolean).length > 1) {
+  console.error('不能同时指定 --pull、--push 和 --merge');
   process.exit(1);
 }
 
@@ -60,8 +62,8 @@ let fromUri = arg('from', '');
 let toUri = arg('to', '');
 let modeLabel = 'custom';
 
-if (isPull) {
-  modeLabel = 'pull';
+if (isPull || isMerge) {
+  modeLabel = isMerge ? 'merge' : 'pull';
   fromUri = fromUri || defaultCloudUri;
   toUri = toUri || defaultLocalUri;
 } else if (isPush) {
@@ -79,7 +81,8 @@ if (isPull) {
 if (!fromUri || !toUri) {
   console.error('缺少源或目标连接串。');
   console.error('快捷用法（需在 server/.env 配置 MONGODB_LOCAL_URI 和 MONGODB_CLOUD_URI）：');
-  console.error('  node src/migrate.js --pull             # 线上 → 本地');
+  console.error('  node src/migrate.js --pull             # 线上 → 本地（全量覆盖）');
+  console.error('  node src/migrate.js --merge            # 线上 → 本地（按 _id 合并，保留本地独有）');
   console.error('  node src/migrate.js --push             # 本地 → 线上');
   console.error('  node src/migrate.js --check            # 比对本地与线上');
   console.error('自定义用法：');
@@ -157,11 +160,13 @@ async function main() {
   const modeTitle =
     modeLabel === 'pull'
       ? '线上 → 本地（--pull）'
-      : modeLabel === 'push'
-        ? '本地 → 线上（--push）'
-        : modeLabel === 'check'
-          ? '本地 vs 线上（--check）'
-          : '自定义同步';
+      : modeLabel === 'merge'
+        ? '线上 → 本地（--merge，按 _id 合并）'
+        : modeLabel === 'push'
+          ? '本地 → 线上（--push）'
+          : modeLabel === 'check'
+            ? '本地 vs 线上（--check）'
+            : '自定义同步';
   console.log('模式：', modeTitle);
   console.log('源  ：', mask(fromUri));
   console.log('目标：', mask(toUri));
@@ -225,7 +230,11 @@ async function main() {
       );
     }
     console.log(`\n总计：源 ${srcInfo.totalDocs} 条（最新 ${fmtTime(srcInfo.latestMs)}） | 目标 ${dstInfo.totalDocs} 条（最新 ${fmtTime(dstInfo.latestMs)}）`);
-    console.log(allSame ? '两边集合数量、文档 _id 与更新时间完全一致 ✔' : '两边存在差异 ✘（可执行 npm run db:push 或 npm run db:pull 同步）');
+    console.log(
+      allSame
+        ? '两边集合数量、文档 _id 与更新时间完全一致 ✔'
+        : `两边存在差异 ✘（仅想同步线上且保留本地独有文档请用 npm run db:merge；需要整库对齐请用 npm run db:push 或 npm run db:pull）`
+    );
   } else {
     // 安全保护 1：禁止用空源库覆盖非空目标库（除非 --force）
     const srcProjects = srcInfo.stats.projects?.count || 0;
@@ -249,18 +258,43 @@ async function main() {
       process.exit(2);
     }
 
-    console.log(`\n[开始全量同步：共 ${collections.length} 个集合，目标先清空再写入，源数据不动]`);
-    for (const name of collections) {
-      const docs = await src.db.collection(name).find({}).toArray();
-      await dst.db.collection(name).deleteMany({});
-      if (docs.length) await dst.db.collection(name).insertMany(docs, { ordered: false });
-      const after = await dst.db.collection(name).countDocuments();
-      const ok = after === docs.length;
-      if (!ok) allSame = false;
-      total += docs.length;
-      console.log(`  ${ok ? '✔' : '✘'} ${name.padEnd(18)} ${String(docs.length).padStart(4)} 条 → 目标 ${after} 条`);
+    if (isMerge) {
+      console.log(`\n[开始合并：共 ${collections.length} 个集合，按 _id 以源为准更新/新增，保留目标独有文档]`);
+      for (const name of collections) {
+        const docs = await src.db.collection(name).find({}).toArray();
+        const before = await dst.db.collection(name).countDocuments();
+        let inserted = 0;
+        let updated = 0;
+        if (docs.length) {
+          const res = await dst.db.collection(name).bulkWrite(
+            docs.map((doc) => ({ replaceOne: { filter: { _id: doc._id }, replacement: doc, upsert: true } })),
+            { ordered: false }
+          );
+          inserted = res.upsertedCount;
+          updated = res.modifiedCount;
+        }
+        const after = await dst.db.collection(name).countDocuments();
+        const kept = Math.max(0, after - docs.length);
+        total += inserted + updated;
+        console.log(
+          `  ✔ ${name.padEnd(18)} 源 ${String(docs.length).padStart(4)} 条 → 新增 ${inserted}，更新 ${updated}，目标共 ${after} 条${kept ? `（保留目标独有 ${kept} 条）` : ''}`
+        );
+      }
+      console.log(`\n合并完成：共写入 ${total} 条文档到「${dst.db.databaseName}」✔`);
+    } else {
+      console.log(`\n[开始全量同步：共 ${collections.length} 个集合，目标先清空再写入，源数据不动]`);
+      for (const name of collections) {
+        const docs = await src.db.collection(name).find({}).toArray();
+        await dst.db.collection(name).deleteMany({});
+        if (docs.length) await dst.db.collection(name).insertMany(docs, { ordered: false });
+        const after = await dst.db.collection(name).countDocuments();
+        const ok = after === docs.length;
+        if (!ok) allSame = false;
+        total += docs.length;
+        console.log(`  ${ok ? '✔' : '✘'} ${name.padEnd(18)} ${String(docs.length).padStart(4)} 条 → 目标 ${after} 条`);
+      }
+      console.log(`\n同步完成：共写入 ${total} 条文档到「${dst.db.databaseName}」${allSame ? ' ✔' : '（有集合数量不符，请检查）'}`);
     }
-    console.log(`\n同步完成：共写入 ${total} 条文档到「${dst.db.databaseName}」${allSame ? ' ✔' : '（有集合数量不符，请检查）'}`);
   }
 
   await src.close();

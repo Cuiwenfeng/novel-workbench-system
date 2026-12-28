@@ -168,18 +168,18 @@ function extractOutlineSlice(library, { curChNo = 0, volume = '' } = {}) {
  *      ④ 同章同数据指纹 5 分钟内复用（plan / write / review 共用一份）。
  * ================================================================ */
 export const WRITE_CTX_BUDGET = {
-  total: 12000,
-  prevTail: 1000,
-  snapshot: 850,
-  castMax: 6,
-  castAppearance: 48,
-  castPersonality: 68,
-  castRelations: 72,
-  castNotes: 52,
+  total: 16000,
+  prevTail: 1100,
+  snapshot: 1200,
+  castMax: 8,
+  castAppearance: 52,
+  castPersonality: 76,
+  castRelations: 84,
+  castNotes: 60,
   castTags: 0,
   settingsMax: 3,
   settingChars: 420,
-  outlineSliceChars: 1150,
+  outlineSliceChars: 1300,
   libMax: 2,
   libChars: 380,
   foreshadowMax: 4,
@@ -337,7 +337,7 @@ function buildGlobalSections(G) {
       lines.push(`### ${s.title}${s.category ? ' · ' + s.category : ''}`);
       lines.push(clipStr(s.content, B.settingChars));
     }
-    addSec('settings', 3, lines.join('\n'));
+    addSec('settings', 4, lines.join('\n'));
   }
 
   /* 相关总纲切片（总字数 ≤ outlineSliceChars） */
@@ -381,7 +381,7 @@ function buildGlobalSections(G) {
       lines.push(`### [${l.category || '资料'}] ${l.title}${l.source ? '（' + l.source + '）' : ''}`);
       lines.push(clipStr(l.excerpt, B.libChars));
     }
-    addSec('library', 4, lines.join('\n'));
+    addSec('library', 5, lines.join('\n'));
   }
 
   /* 相关伏笔 */
@@ -398,7 +398,7 @@ function buildGlobalSections(G) {
       const fPay = chTitle(chapters, f.payoffChapter) || String(f.payoffLabel || '').trim();
       lines.push(`- 《${f.title}》（${f.status}｜埋设：${fPlant}${fPay ? ' → 回收：' + fPay : ''}）：${clipStr(f.content, B.foreshadowChars)}`);
     }
-    addSec('foreshadow', 2, lines.join('\n'));
+    addSec('foreshadow', 3, lines.join('\n'));
   }
 
   /* 时间线锚点（动态解析公元年份及明清年号，不再写死 1621—1625） */
@@ -433,7 +433,7 @@ function buildGlobalSections(G) {
     };
     for (const x of hist.slice(0, 4)) pushLine(`- [史实 ${x.date || ''}] ${x.title}${x.content ? '：' + clipStr(x.content, 56) : ''}`);
     for (const x of storyPrev.slice(0, 5)) pushLine(`- [上一章已发生 ${x.date || ''}${x.place ? ' · ' + x.place : ''}] ${x.title}`);
-    addSec('timeline', 3, lines.join('\n'));
+    addSec('timeline', 4, lines.join('\n'));
   }
 
   /* 硬事实清单 + 相关剧情决策记忆（按与本章文本的相关度动态挑选，不硬编码排除） */
@@ -579,6 +579,10 @@ export function buildChapterPack(project, data, { chapterId = '', extraText = ''
 
   const castScored = [];
   const holdBack = [];
+  // 上一章快照里出现的人物也算“上章在场”（长章只截末尾 1000 字会漏掉前半场出场的人）
+  const prevSnapNames = prevSnap && Array.isArray(prevSnap.characters)
+    ? prevSnap.characters.map((x) => String((x && x.name) || '').trim()).filter(Boolean)
+    : [];
   for (const c of characters) {
     const names = [c.name, ...String(c.alias || '').split(/[\/、,，；;\s]+/)]
       .map((n) => String(n || '').replace(/（[^）]*）|\([^)]*\)/g, '').trim())
@@ -586,7 +590,7 @@ export function buildChapterPack(project, data, { chapterId = '', extraText = ''
     const isMain = /主角/.test(String(c.role || ''));
     const inExplicit = explicitNames.some((en) => names.some((n) => n === en || n.includes(en) || en.includes(n)));
     const inCur = names.some((n) => curTitle.includes(n) || curSum.includes(n) || String(extraText || '').includes(n));
-    const inPrev = names.some((n) => prevTail.includes(n));
+    const inPrev = names.some((n) => prevTail.includes(n) || prevSnapNames.includes(n));
     const meta = parseFirstChNo(c.firstChapter);
     const isDebut = curChNo > 0 && meta.v1No === curChNo;
     const isSoon = curChNo > 0 && meta.v1No && curChNo < meta.v1No;
@@ -639,7 +643,7 @@ export function buildChapterPack(project, data, { chapterId = '', extraText = ''
     } else {
       lines.push('（本章无已建档出场人物；按细纲写，不得新造重要人物。）');
     }
-    addSec('cast', 1, lines.join('\n'));
+    addSec('cast', 0, lines.join('\n'));
   }
 
   /* 大剧情资料块：按本章精准匹配并做单章指纹缓存（不再跨 5 章混用他章总纲切片/伏笔/时间线） */
@@ -673,7 +677,7 @@ export function buildChapterPack(project, data, { chapterId = '', extraText = ''
     castNames,
     hasPrevSnapshot: !!prevSnap,
   });
-  if (layeredMem.text) addSec('layered', 2, layeredMem.text);
+  if (layeredMem.text) addSec('layered', 1, layeredMem.text);
 
   /* 硬事实与算术规则（固定，不动） */
   {
@@ -695,7 +699,7 @@ export function buildChapterPack(project, data, { chapterId = '', extraText = ''
   if (styleProfile && styleProfile.exemplar) {
     addSec(
       'style',
-      4,
+      5,
       [
         '## 文风标杆切片（只学节奏、对话接茬、烟火质感与长短段呼吸，禁止照抄其中句子、人名、物件和情节）',
         '<<<标杆名场面开始>>>',
@@ -807,35 +811,40 @@ export function formatStateSnapshot(snap, opts = {}) {
     return t.slice(0, n - 1) + '…';
   };
   const lines = [];
-  if (snap.time) lines.push(`- 时间地点：${clips(snap.time, 48)}${snap.location ? '｜' + clips(snap.location, 28) : ''}`);
-  if (snap.cashOnHand) lines.push(`- 手头银钱：${clips(snap.cashOnHand, compact ? 56 : 999)}`);
-  if (Array.isArray(snap.debts) && snap.debts.length) {
-    const arr = compact ? snap.debts.slice(0, 3).map((x) => clips(x, 50)) : snap.debts;
-    lines.push(`- 债务期限：${arr.join('；')}`);
-  }
-  if (Array.isArray(snap.keyItems) && snap.keyItems.length) {
-    const arr = snap.keyItems.slice(0, compact ? 7 : 99).map((x) => clips(x, compact ? 26 : 999));
-    lines.push(`- 关键物件：${arr.join('；')}`);
+  if (snap.time) lines.push(`- 时间地点：${clips(snap.time, 48)}${snap.location ? '｜' + clips(snap.location, 30) : ''}`);
+  // 最影响下一章承接的信息放最前，避免整体字数截断时先把章末局面/未结事项砍掉
+  if (snap.summaryDelta) lines.push(`- 局面变化：${clips(snap.summaryDelta, compact ? 180 : 999)}`);
+  if (Array.isArray(snap.openCommitments) && snap.openCommitments.length) {
+    const arr = snap.openCommitments.slice(0, compact ? 6 : 99).map((x) => clips(x, compact ? 60 : 999));
+    lines.push(`- 未结约定/期限：${arr.join('；')}`);
   }
   if (Array.isArray(snap.characters) && snap.characters.length) {
     lines.push('- 人物状态与认知：');
-    for (const c of snap.characters.slice(0, compact ? 5 : 12)) {
+    for (const c of snap.characters.slice(0, compact ? 8 : 12)) {
       if (!c || !c.name) continue;
       const bits = [
         c.status ? `状态:${clips(c.status, 10)}` : '',
-        compact ? '' : c.location ? `位置:${clips(c.location, 16)}` : '',
+        c.location ? `位置:${clips(c.location, compact ? 14 : 999)}` : '',
         c.injuries && c.injuries !== '无' ? `伤:${clips(c.injuries, 16)}` : '',
         c.knows ? `知:${clips(c.knows, compact ? 58 : 999)}` : '',
-        c.wants ? `要:${clips(c.wants, compact ? 22 : 999)}` : '',
+        c.wants ? `急:${clips(c.wants, compact ? 24 : 999)}` : '',
       ].filter(Boolean);
       if (bits.length) lines.push(`  · ${c.name}｜${bits.join(' / ')}`);
     }
   }
-  if (Array.isArray(snap.openCommitments) && snap.openCommitments.length) {
-    const arr = snap.openCommitments.slice(0, compact ? 4 : 99).map((x) => clips(x, compact ? 46 : 999));
-    lines.push(`- 未结约定：${arr.join('；')}`);
+  if (snap.cashOnHand) lines.push(`- 手头银钱：${clips(snap.cashOnHand, compact ? 70 : 999)}`);
+  if (Array.isArray(snap.debts) && snap.debts.length) {
+    const arr = compact ? snap.debts.slice(0, 4).map((x) => clips(x, 56)) : snap.debts;
+    lines.push(`- 债务期限：${arr.join('；')}`);
   }
-  if (snap.summaryDelta) lines.push(`- 局面变化：${clips(snap.summaryDelta, compact ? 84 : 999)}`);
+  if (Array.isArray(snap.keyItems) && snap.keyItems.length) {
+    const arr = snap.keyItems.slice(0, compact ? 7 : 99).map((x) => clips(x, compact ? 28 : 999));
+    lines.push(`- 关键物件：${arr.join('；')}`);
+  }
+  if (Array.isArray(snap.assetsOrProgress) && snap.assetsOrProgress.length) {
+    const arr = snap.assetsOrProgress.slice(0, compact ? 4 : 99).map((x) => clips(x, compact ? 46 : 999));
+    lines.push(`- 据点/船队/工坊/兵力进展：${arr.join('；')}`);
+  }
   let out = lines.join('\n') || JSON.stringify(snap);
   if (maxChars && out.length > maxChars) {
     const cut = out.slice(0, maxChars - 1);

@@ -23,6 +23,15 @@ function parseJsonSafe(raw) {
   }
 }
 
+/* 长文取样：保留「头 + 尾」，避免只喂前文导致章末高潮、结局状态与收束信息被截掉（长章漂移元凶之一） */
+export function clipHeadTail(text, maxChars = 12000, headRatio = 0.3) {
+  const s = String(text == null ? '' : text);
+  if (!maxChars || s.length <= maxChars) return s;
+  const head = Math.floor(maxChars * headRatio);
+  const tail = Math.max(1, maxChars - head);
+  return s.slice(0, head) + '\n……（中段略）……\n' + s.slice(-tail);
+}
+
 /* ================================================================
  * 1) 代码级确定性扫描（零 token，< 2ms）
  *    不指望 Prompt 自律：高频 AI 套话、现代违禁词、重复小动作、重复段落、疑似心理描写过长
@@ -819,7 +828,9 @@ export function runDeterministicLint(text, opts = {}) {
   }
 
   // 明显年代错乱器物/人物检测（若已知章节年份则按年份判定；否则结合正文开篇年份判定，避开回忆旧事误报）
-  const yearNum = Number(opts && opts.year) || 0;
+  // 兼容调用方传 year 或 era（era 形如「天启二年（1622）…」时自动提取公元年份）
+  const eraYearM = String((opts && opts.era) || '').match(/(16[0-9]{2})/);
+  const yearNum = Number(opts && opts.year) || (eraYearM ? Number(eraYearM[1]) : 0);
   const headDateSample = src.slice(0, 300);
   for (const rule of ANACHRONISM_WATCH) {
     if (!src.includes(rule.token)) continue;
@@ -917,7 +928,7 @@ export async function reviewChapterDraft({ project, ch, writeContext, plan, draf
   const lint = lintReport || runDeterministicLint(draft);
   const af = aiFlavorReport || detectAiFlavor(draft, null);
   const eng = engagementReport || detectEngagement(draft);
-  const clippedDraft = String(draft || '').slice(0, 12000);
+  const clippedDraft = clipHeadTail(draft, 12000, 0.3);
   const models = aiModels();
 
   const system =
@@ -931,10 +942,12 @@ export async function reviewChapterDraft({ project, ch, writeContext, plan, draf
     '6）**爽点不足 / 憋屈 / 套路重复 / 字数不足（boring / hook）**：开篇报日期天气不入戏、整章只憋屈挨打或光聊天记账无任何即时兑付/实利落袋、又用老套路“掏账本算数字”强行翻盘、缺现场烟火与对手破防反应、章末软趴趴；若整章成稿低于 3000 汉字，标 med 提醒扩实冲突与现场质感；\n' +
     '7）**章末无谓呻吟（ending_sigh）**：事件已收束却在末尾硬补叹气、感慨、决心或心理总结，应停在具体动作、突发异变或带刺短话上；\n' +
     '8）**非金融章硬套算账腔/打卡清点家底（ledger_talk / asset_ledger）**：正常商战、对账、筹资章可以自然谈银钱与条款；但非算账日常/动作/工坊章若满篇强扯“这笔账/折银几钱”或每章打卡式盘点主角随身几两几文、当票算盘，标 med 指出删改处。\n' +
+    '9）**称呼铁律与史实地理气候/现代词（address / anachronism，前 200 章已全书修订，严禁回退）**：主角严禁自称表字「溯之/我崔溯之」或「松江崔……」，旁白用「崔源」；下属称「东家」；何守真严禁自称「老夫子」（自称老夫/老朽，他人称何先生/何老先生）；禁「班长/亲兵小队长/荷兰百总/老夫子/龙体/太医/御案/圣裁/见驾/长官大人/鲁老哥/林姑娘/巧姐/苏娘子/钱先生/素商姐姐/李旦爷/三太公/字一官/郑一官兄」；赵虎是陕西人非辽东人，林砚秋第 179 章后称「林统领」，一号铳是早代燧发铳（禁火绳）；澎湖台南无雪无冻土冰碴飞霜，热兰遮城在赤崁西南/南岸，1641 前荷馆在平户，1622 无热兰遮城，1627 马六甲属葡萄牙；禁「「」『』」及百分之/成本/利润/分红/方案/会议/工业/基建/水泥灰/产线/现金牛/支票/经纪/防火墙/经商执照/做空/崩盘/挤兑/套现/兜底/死线/动能/三观/破防/大冤种/夹心饼干/核爆/底裤/裤衩/截胡/东亚等现代词。凡命中上述任一条，标 high 并给出原句与替换。\n' +
+    '10）**人物/地点漂移与新造实体（new_entity）**：逐条对照写作包里的人物卡、本章细纲、设定与时间线：① 正文具名人物是否被换了身份、年龄、称呼、所在地、伤病或阵营；② 是否凭空出现写作包与细纲都没有的具名人物、地名、商号、船名、官职或组织。推动主线或与人物库冲突的标 high；细纲允许的一次性路人标 low 不拦。\n' +
     '只输出 JSON，不要解释。';
 
   const user =
-    `【参考基准（章节写作包，一切以此为准）】\n${String(writeContext || '').slice(0, 9500)}\n` +
+    `【参考基准（章节写作包，一切以此为准）】\n${String(writeContext || '').slice(0, 16000)}\n` +
     (plan ? `\n【本章原定戏剧脚本】\n${String(plan).slice(0, 1500)}\n` : '') +
     `\n【代码预扫描结果】\n${formatLintSummary(lint)}\n${formatAiFlavor(af)}\n${formatEngagement(eng)}\n` +
     `\n【待审稿正文（${ch ? ch.title : '本章'}，约 ${lint.wordCount} 字）】\n<<<正文开始>>>\n${clippedDraft}\n<<<正文结束>>>\n\n` +
@@ -947,7 +960,7 @@ export async function reviewChapterDraft({ project, ch, writeContext, plan, draf
     '"aiScore":0到100的整数,' +
     '"engagementScore":0到100的整数,' +
     '"summary":"一句话直说最大亮点与最大硬伤/枯燥点（45字内）",' +
-    '"issues":[{"severity":"high|med|low","type":"logic|dialogue|continuity|ai_flavor|boring|hook|ending_sigh|ledger_talk|asset_ledger|anachronism|repeat","quote":"正文里出问题的原句（尽量原样摘录15-50字）","problem":"具体哪里矛盾/AI腔/无聊（30字内）","fix":"具体怎么改成活人好戏（45字内）"}]}\n' +
+    '"issues":[{"severity":"high|med|low","type":"logic|dialogue|continuity|ai_flavor|boring|hook|ending_sigh|ledger_talk|asset_ledger|address|anachronism|repeat|new_entity","quote":"正文里出问题的原句（尽量原样摘录15-50字）","problem":"具体哪里矛盾/称呼违规/AI腔/无聊（30字内）","fix":"具体怎么改成活人好戏（45字内）"}]}\n' +
     '最多列 8 条最关键的问题，真没问题不要硬凑。只输出 JSON。';
 
   const out = await chat({
@@ -1018,14 +1031,15 @@ export async function repairDraft({ project, draft, review, writeContext }) {
       {
         role: 'user',
         content:
-          `【硬事实基准（节选）】\n${String(writeContext || '').slice(0, 8500)}\n\n` +
+          `【硬事实基准（节选）】\n${String(writeContext || '').slice(0, 16000)}\n\n` +
           `【必须逐条修复的问题清单】\n${issueLines.join('\n')}\n\n` +
-          `【原文（约 ${countWords(src)} 字）】\n<<<原文开始>>>\n${src.slice(0, 12000)}\n<<<原文结束>>>\n\n` +
+          `【原文（约 ${countWords(src)} 字）】\n<<<原文开始>>>\n${clipHeadTail(src, 12000, 0.3)}\n<<<原文结束>>>\n\n` +
           '改稿铁律：\n' +
           '1. 修逻辑/数字/连续性时严格对齐基准；如涉及算账或耗料戏须核平细目。\n' +
           '2. 修 AI 腔（ai_flavor / ending_sigh / ledger_talk / asset_ledger）时：合并装酷碎片短段为扎实自然段，删掉旁白自问自答、PPT排比、章末文艺金句或多余叹气/心理独白，去掉非算账场景里强塞的家底清单与算账口号。\n' +
           '3. 修枯燥/对白（boring/dialogue/hook）时：给配角加上真实私心与小动作，补足现场烟火物件或冷幽默反差，让对话直接接茬带刺。\n' +
-          '4. 严禁通过删段落或大幅缩水字数偷懒（改后字数不少于原文 88%）。直接输出完整正文。',
+          '4. 修称呼/史实/地理气候/现代词（address / anachronism）时：严格按全书称呼铁律与史实硬禁区逐处替换为明代地道称呼与古风表达，绝不回退旧称、不引入现代词或气候穿帮。\n' +
+          '5. 严禁通过删段落或大幅缩水字数偷懒（改后字数不少于原文 88%）。直接输出完整正文。',
       },
     ],
     temperature: hasStyleOrBoring ? 0.55 : 0.35,
@@ -1035,8 +1049,8 @@ export async function repairDraft({ project, draft, review, writeContext }) {
   });
 
   const fixed = String(out.content || '').trim();
-  if (!fixed || countWords(fixed) < countWords(src) * 0.72) {
-    return { content: src, repaired: false, usage: out.usage, skippedReason: '修稿结果长度异常，已保留原稿' };
+  if (!fixed || countWords(fixed) < countWords(src) * 0.86) {
+    return { content: src, repaired: false, usage: out.usage, skippedReason: '修稿结果长度异常（不足原稿 86%，可能丢了章末内容），已保留原稿' };
   }
   return { content: fixed, repaired: true, usage: out.usage, model: out.model, lintAfter: runDeterministicLint(fixed, { era: project.era }) };
 }
@@ -1044,10 +1058,11 @@ export async function repairDraft({ project, draft, review, writeContext }) {
 /* ================================================================
  * 5) 结构化状态快照提取（JSON Fact Sheet，供下一章硬约束承接）
  * ================================================================ */
-export async function extractStateSnapshot({ project, ch, prevSnapshot, text }) {
+export async function extractStateSnapshot({ project, ch, prevSnapshot, text, anchorText = '' }) {
   const src = String(text || '').trim();
   if (!src) return { snapshot: null, usage: null };
-  const clipped = src.length > 10000 ? src.slice(0, 10000) : src;
+  // 长章必须带章末：只喂开头会把章末的位置/人物/局面变化全漏掉 → 下一章直接接错
+  const clipped = clipHeadTail(src, 12000, 0.28);
 
   const out = await chat({
     model: aiModels().review,
@@ -1063,13 +1078,14 @@ export async function extractStateSnapshot({ project, ch, prevSnapshot, text }) 
         content:
           `章节：${ch.title}\n` +
           (prevSnapshot ? `\n【上一章结束时的旧快照（在此基础上继承并更新变化项）】\n${JSON.stringify(prevSnapshot)}\n` : '') +
+          (anchorText ? `\n【时间锚点（time 必须顺此往后推，带上年号/公元年份，不得写回开篇年份）】${anchorText}\n` : '') +
           `\n【本章正文】\n<<<正文开始>>>\n${clipped}\n<<<正文结束>>>\n\n` +
-          '请输出本章结束时的最新 JSON 事实快照（精炼准确，最多列 8 位本章相关核心人物，每项短句）：\n' +
-          '{"time":"本章结束时的具体时间/时辰（如 天启三年二月十六 夜）","location":"主角结束时具体所在地点","cashOnHand":"主角当前明确手头银钱（没写清就标 未知）","debts":["仍未还清的债务及期限（已还清勿保留）"],"keyItems":["重要物件及当前在谁手里"],"assetsOrProgress":["据点/船队/工坊/兵力/工艺试错进展（无变化可留空数组）"],"characters":[{"name":"姓名","status":"在场|离场|死亡","location":"位置","injuries":"伤病或无（已痊愈填 无）","knows":"本章确认他知道的关键信息(20字内)","wants":"他此刻最急着要的事(20字内)"}],"openCommitments":["本章立下/未兑现的约定、期限或威胁"],"summaryDelta":"用1句话说清本章结束后局面比上一章变了什么"}',
+          '请输出本章结束时的最新 JSON 事实快照（严格精炼：总长控制在 1100 字内，characters 最多 6 人，其余数组各最多 6 条、每条不超过 30 字，否则会被截断）：\n' +
+          '{"time":"本章结束时的具体时间/时辰（按时间锚点写明年号或公元年份+月份，如 崇祯元年 八月初十 夜）","location":"主角结束时具体所在地点","cashOnHand":"主角当前明确手头银钱（没写清就标 未知）","debts":["仍未还清的债务及期限（已还清勿保留）"],"keyItems":["重要物件及当前在谁手里"],"assetsOrProgress":["据点/船队/工坊/兵力/工艺试错进展（无变化可留空数组）"],"characters":[{"name":"姓名","status":"在场|离场|死亡","location":"位置","injuries":"伤病或无（已痊愈填 无）","knows":"本章确认他知道的关键信息(20字内)","wants":"他此刻最急着要的事(20字内)"}],"openCommitments":["本章立下/未兑现的约定、期限或威胁"],"summaryDelta":"用1句话说清本章结束后局面比上一章变了什么"}',
       },
     ],
     temperature: 0.15,
-    maxTokens: 3200,
+    maxTokens: 4500,
     json: true,
     disableThinking: true,
     timeoutMs: 90000,
@@ -1099,17 +1115,18 @@ export async function crossAuditChapter({ project, ch, draft, writeContext, memo
       {
         role: 'user',
         content:
-          `【跨章事实与长记忆基准】\n${String(writeContext || '').slice(0, 9500)}\n\n` +
-          `【待互审章节：${ch ? ch.title : '本章'}（约 ${countWords(src)} 字）】\n<<<正文开始>>>\n${src.slice(0, 12000)}\n<<<正文结束>>>\n\n` +
-          '请重点核查 5 类长记忆穿帮并输出 JSON：\n' +
+          `【跨章事实与长记忆基准】\n${String(writeContext || '').slice(0, 16000)}\n\n` +
+          `【待互审章节：${ch ? ch.title : '本章'}（约 ${countWords(src)} 字）】\n<<<正文开始>>>\n${clipHeadTail(src, 13000, 0.3)}\n<<<正文结束>>>\n\n` +
+          '请重点核查 6 类长记忆穿帮并输出 JSON：\n' +
           '1. item_teleport：物品/契据/账本/银两归属与前文矛盾或凭空出现；\n' +
           '2. knowledge_leak：人物说出了按时间线他还不应该知道的秘密/信息，或忘了他前文刚得知的事；\n' +
           '3. money_math_drift：银钱数额、债务利率、日期倒计时、航程与前文召回原段或账本冲突；\n' +
           '4. persona_drift：隔章再出场的角色伤病、位置、身份、称谓或性格与前文割裂；\n' +
-          '5. foreshadow_conflict：未到回收点的伏笔被提前说破，或本该衔接的前文线索被忘掉。\n\n' +
+          '5. foreshadow_conflict：未到回收点的伏笔被提前说破，或本该衔接的前文线索被忘掉；\n' +
+          '6. new_entity_drift：正文出现人物库/设定/前文都没有的具名人物、地名、船号、商号、官职或组织（细纲点名或一次性路人可标 low；被写进主线的标 high）。\n\n' +
           '返回 JSON：\n' +
           '{"score":0到100的整数,"passed":true或false,"summary":"一句话给出跨章一致性结论(45字内)",' +
-          '"conflicts":[{"severity":"high|med|low","category":"item_teleport|knowledge_leak|money_math_drift|persona_drift|foreshadow_conflict","currentQuote":"本章出错原句(15-45字)","priorRef":"前文出处或账本事实(如 第19章/时序账本:xxx)","problem":"具体哪里前后矛盾(35字内)","fix":"精准改法(45字内)"}],' +
+          '"conflicts":[{"severity":"high|med|low","category":"item_teleport|knowledge_leak|money_math_drift|persona_drift|foreshadow_conflict|new_entity_drift","currentQuote":"本章出错原句(15-45字)","priorRef":"前文出处或账本事实(如 第19章/时序账本:xxx)","problem":"具体哪里前后矛盾(35字内)","fix":"精准改法(45字内)"}],' +
           '"verifiedFacts":["核对无误的关键跨章衔接点(2-4条短句)"]}\n' +
           '确实没穿帮时 conflicts 返回空数组 []，绝不硬凑。只输出 JSON。',
       },

@@ -18,6 +18,7 @@ import {
   formatEngagement,
   getStylePreset,
   crossAuditChapter,
+  clipHeadTail,
 } from '../services/qualityGate.js';
 import { asyncH, HttpError, countWords, dateStr } from '../utils.js';
 
@@ -104,6 +105,20 @@ function systemBase(project) {
     '2. **数字与算账口径**：仅当本章细纲明确安排了对账/查假账/交易谈判戏时，写出具体可验算的细目与物价参照；非算账场景不要硬塞数字或强行拉账；细纲未给精确数字时宁用模糊表述，绝不瞎编。',
     '3. **时代、平台合规与文本纯净**：对话与叙述禁用现代商业/互联网词（集团/股权/CEO/现金流/KPI/抓手/闭环/割韭菜等，改用字号/股分/财副/头寸/考成；“东印度公司”等史实专名除外）；避开敏感直白字眼（不写“造反”，写“海疆自立/实业兴海/乱世护民”）；正文严禁混入 Markdown 符号（** / ### / ---）或英文漏词。',
     '',
+    '【全书称呼铁律（P0 死线；前 200 章已全书修订，严禁回退旧称）】',
+    '1. 主角崔源（1605 生，字溯之，第 39 章满 18 岁赐字，第 64 章拜平户总司计）：严禁口语自称表字「溯之 / 我崔溯之 / 我是崔溯之」，自称只用「我 / 崔某 / 在下 / 崔源」；严禁自称「松江崔……」，旁白与对白一律用「崔源」，仅正式书帖、契约落款及全港传闻可署「松江崔溯之」。第 1—38 章严禁出现「溯之」。',
+    '2. 内部称呼：第 9 章起下属、亲卫、账房、匠人统一称「东家」；苏婉卿统一称「东家」（禁「溯之 / 苏娘子」）；卸任平户总司计、离开平户（第 125 章）后不再称「崔司计」。何守真、李素商私下可唤「溯之」，但何守真严禁自称「老夫子」（自称只用「老夫 / 老朽」），众人对他统一「何先生 / 何老先生」。',
+    '3. 军中与匠人：彻底禁用「班长 / 亲兵小队长 / 荷兰百总」，改「高把总 / 高把头 / 亲兵小旗 / 亲兵头目 / 荷兰队官」；高猛手下称「高把头」，崔源军政称「高猛 / 高把头」、私下「高大哥」（禁「高猛大哥 / 老高大哥」）；赵虎是陕西澄城流民，绝非辽东人；鲁三全书称「鲁师傅」（禁「鲁老哥」）；林砚秋第 179 章结尾已擢升水师统领，此后称「林统领」（禁「林副统领」）。',
+    '4. 女性与班底：林巧儿（寡妇，阿鲛之母）统一「林大嫂 / 巧儿姐 / 林大夫」（禁「林姑娘 / 巧姐 / 林巧儿大嫂」）；钱默称「默哥 / 钱总管」（禁「钱先生 / 钱默哥」）；孙老七自称「老汉 / 小老儿」，他人称「孙老 / 孙老七 / 孙账房」；阿鲛称阿四「阿四哥哥」（禁「阿四叔叔」）；老马旁白一律用「老马」。',
+    '5. 海商、历史人物与洋人：崔源称李旦「老爷子 / 甲必丹老爷子」（不叫「东家」），对李旦严禁皇室僭越词「龙体 / 太医 / 御案 / 圣裁 / 见驾」（改「贵体 / 名医 / 紫檀大案 / 裁断 / 拜见老爷子」）；李素商（1610 生，比崔源小 5 岁）禁「素商姐姐」；李三叔公禁与「三太公」混用且禁叫李旦「大哥」；郑芝龙字飞黄、号一官（禁「字一官 / 郑一官兄」）；崔源称纳茨统一「纳茨阁下 / 纳茨长官」（禁「长官大人 / 大班」），黄阿贵是商馆通事，松屋与陈家称「东家 / 掌柜」（禁「老板」）。',
+    '',
+    '【史实、地理、气候与文本硬禁区（P0）】',
+    '1. 气候铁律：澎湖（北纬 23.5°）与台南赤崁（北纬 23°）冬季无积雪、冻土、冰碴、飞霜、漫天飞雪，只写海风冷雨、湿泥、冰凉露水、咸白盐霜。',
+    '2. 地理与纪年铁律：热兰遮城在赤崁西南 / 南岸，隔七里台江，往来必乘船；大员深水主航道在热兰遮城脚下，鹿耳门在北线尾以北、水浅礁多；澎湖与郑芝龙官军在西海，东洋长崎在东北。1641 年前荷兰商馆在平户（不在长崎）；1622 年四月尚无「热兰遮城」；1627 年马六甲仍属葡萄牙；巴达维亚 1619 年始建；1625 年四月台湾长官是宋克、九月后才是德维特，1627 年六月纳茨方到任。',
+    '3. 器物禁区：明末无六分仪、游标卡尺 / 游标木规、黄铜怀表刻度、煤油灯、飞剪快船、牛皮纸、现代眼镜镜脚（叆叇用夹鼻或丝绳）、《天工开物》（1637 才刻）、京都大丸屋（1717）、三井家（1673）、锡兰红茶、兰姆酒、咖啡豆；「一号铳」自第 45 章起即早代燧发火铳、雨夜可发，严禁再写成火绳铳；1620 年代 VOC 挂橙白蓝王子旗。',
+    '4. 符号与现代词黑名单：正文统一中文「“”‘’」，禁「「」『』」；禁用百分之、成本、利润、分红、方案、会议、工业、军工、轻工、基建、水泥灰、产线、现金牛、支票、经纪佣金、防火墙、经商执照、做空、崩盘、挤兑、套现、兜底、死线、动能、三观、破防、大冤种、夹心饼干、核爆、底裤、裤衩、截胡、东亚等现代词，古人对话尤须古雅。',
+    '5. 跨卷交界锁定：Ch40→41 刘疤脸当晚下毒且不知鞋底藏账；Ch79 压住不剧透 Ch81 完整算账；Ch120 阿四带十六名水手（对应十七忠魂）；Ch156 不提前喊纳茨、Ch157 才九声礼炮；Ch158—160 纳茨五日死限；Ch179 林砚秋转正；Ch189 / 192 近三年前登岸赤崁且绝非「三百两本钱」；Ch200 收尾金句「南岸洋人绑了架，西海海王穿了官衣」。',
+    '',
     '【六大 AI 腔死穴（务必避开）】',
     '1. **禁碎片回车装酷体**：不要动辄 4—15 字单独换行成段装深沉；同一动作与因果合成 45—95 字的自然段，仅在急促转折或脆快对白时用短段。',
     '2. **禁旁白自问自答与 PPT 清单**：叙述里少打问号替读者分析局势，不用“第一笔…第二笔…”或“——要点”式汇报；把信息拆进冲突、翻检、争执和试探里。',
@@ -178,7 +193,7 @@ aiProjectRouter.post(
       `当前章节：${chDoc.title}（第 ${chIdx + 1} / ${chapters.length} 章，当前已写 ${countWords(existingBody)} 字）\n` +
       `本章细纲：\n${chDoc.outline || chDoc.summary || '（暂无细纲，请依据上一章结尾与下一章边界拟定）'}\n` +
       (existingBody
-        ? `\n本章已有草稿节选（指出草稿哪里平淡/AI味重、思路怎么改活，不要照抄草稿）：\n<<<已有草稿>>>\n${existingBody.slice(0, 1200)}\n<<<结束>>>\n`
+        ? `\n本章已有草稿节选（头尾取样；指出草稿哪里平淡/AI味重、思路怎么改活，不要照抄草稿）：\n<<<已有草稿>>>\n${clipHeadTail(existingBody, 1400, 0.4)}\n<<<结束>>>\n`
         : '') +
       (extra ? `\n作者特别要求（必须体现进脚本）：\n${extra}\n` : '') +
       `\n请严格依据「章节写作包」里的细纲、上章结尾、出场人物卡与相关设定，输出一份可直接照着写出约 ${planTarget} 字（至少 3000 字，目标 ${Math.max(3000, planTarget - 150)}—${planTarget + 350} 字）正文的【戏剧分镜脚本】（700—950 字，纯文本；不增添细纲与写作包里没有的关键新人物或新设定）：\n` +
@@ -318,7 +333,7 @@ aiProjectRouter.post(
       const minWords = Math.max(3000, targetWords - 150);
       const maxWords = targetWords + 350;
       const draftBlock = hasDraft
-        ? `\n本章当前已有正文草稿（共 ${countWords(content)} 字，保留其中合理桥段与硬事实，在此基础上脱去 AI 腔、强化博弈与现场感，扩写完善成完整一章）：\n<<<已有草稿开始>>>\n${content.slice(0, 8000)}\n<<<已有草稿结束>>>\n`
+        ? `\n本章当前已有正文草稿（共 ${countWords(content)} 字，保留其中合理桥段与硬事实，在此基础上脱去 AI 腔、强化博弈与现场感，扩写完善成完整一章；长稿按头尾节选，章末内容必须保留）：\n<<<已有草稿开始>>>\n${clipHeadTail(content, 12000, 0.35)}\n<<<已有草稿结束>>>\n`
         : '';
       taskBlock =
         `【任务：一气呵成写完整章（目标：${minWords}—${maxWords} 汉字）】\n` +
@@ -365,7 +380,7 @@ aiProjectRouter.post(
       temperature = 0.78;
       maxTokens = Math.min(8192, Math.round(countWords(clipped) * 2.2) + 400);
     } else if (task === 'check') {
-      const bodyText = content.length > 10000 ? content.slice(0, 10000) : content;
+      const bodyText = clipHeadTail(String(content || '').trim(), 14000, 0.3);
       const subject = bodyText || (ch && ch.summary) || '（空）';
       const afCheck = bodyText ? detectAiFlavor(bodyText, styleProfile) : null;
       const engCheck = bodyText ? detectEngagement(bodyText) : null;
@@ -1169,7 +1184,7 @@ aiProjectRouter.post(
     if (!ch) throw new HttpError(404, '章节不存在');
     const content = String(ch.content || '').trim();
     if (!content) throw new HttpError(400, '本章还没有正文，无法提炼摘要（可以先写几句，或用「AI 助手 → 按细纲写整章」）');
-    const clipped = content.length > 12000 ? content.slice(0, 12000) : content;
+    const clipped = clipHeadTail(content, 14000, 0.3);
 
     const out = await chat({
       messages: [
@@ -1182,7 +1197,7 @@ aiProjectRouter.post(
           role: 'user',
           content:
             `章节标题：${ch.title}\n\n正文：\n<<<正文开始>>>\n${clipped}\n<<<正文结束>>>\n\n` +
-            '请用 100—200 字写本章摘要：交代发生了什么、关键转折、人物状态变化、结尾留下的钩子。不要评价文笔，不要分点，不要小标题，直接输出摘要正文。',
+            '请用 100—200 字写本章摘要：交代发生了什么、关键转折、人物状态变化、结尾留下的钩子（如正文很长，必须覆盖章末最后发生的事）。不要评价文笔，不要分点，不要小标题，直接输出摘要正文。',
         },
       ],
       temperature: 0.5,
@@ -1393,7 +1408,47 @@ function parseJsonLoose(raw) {
   return null;
 }
 
-async function syncOneChapter(project, ch, charNames) {
+/* 时间锚点：同步/提取时间线时，防止正文没写明年份的章节被错记成开篇年份（例如一律写「天启二年」）。
+ * 汇总：本章细纲明确年号 → 上一章快照/时间线结束时间 → 最近前文明确年份 → 全书开篇时间 */
+const ERA_YEAR_RE = /(天启|崇祯|万历|泰昌|顺治|永历|弘光|康熙)\s*[元一二三四五六七八九十\d]+\s*年(?:\s*[（(]\s*1[6-7]\d{2}\s*[）)])?/;
+function pickEraYear(text) {
+  const m = String(text || '').match(ERA_YEAR_RE);
+  return m ? m[0].replace(/\s+/g, '') : '';
+}
+function buildTimeAnchor(project, chapters, idx, timeline = []) {
+  const ch = chapters[idx] || {};
+  const selfYear = pickEraYear(String(ch.outline || ''));
+  let prevTime = '';
+  const prevCh = idx > 0 ? chapters[idx - 1] : null;
+  if (prevCh) {
+    if (prevCh.stateSnapshot && prevCh.stateSnapshot.time) prevTime = String(prevCh.stateSnapshot.time).trim();
+    if (!prevTime) {
+      const pt = (timeline || []).filter((t) => String(t.chapterId || '') === String(prevCh.id) && ['正文', '摘要'].includes(t.source));
+      const dated = pt.map((t) => String(t.date || '').trim()).filter((d) => d && !/章节内|据摘要/.test(d));
+      if (dated.length) prevTime = dated[dated.length - 1];
+    }
+  }
+  let prevYear = '';
+  for (let i = idx - 1; i >= Math.max(0, idx - 15); i--) {
+    const c = chapters[i];
+    const y = pickEraYear(String(c.outline || '') + '\n' + String(c.summary || '') + '\n' + String((c.stateSnapshot && c.stateSnapshot.time) || ''));
+    if (y) {
+      prevYear = `${y}（${c.title || '第' + (i + 1) + '章'}）`;
+      break;
+    }
+  }
+  const bits = [];
+  if (selfYear) bits.push(`本章细纲/摘要提到：${selfYear}`);
+  if (prevTime) bits.push(`上一章结束时间：${prevTime}`);
+  if (prevYear) bits.push(`最近前文明确年份：${prevYear}`);
+  if (!bits.length) {
+    const start = String((project && project.era) || '').split(/[—–]/)[0].trim();
+    if (start) bits.push(`全书开篇时间：${start}`);
+  }
+  return bits.join('；');
+}
+
+async function syncOneChapter(project, ch, charNames, anchorText = '') {
   const hasContent = !!(ch.content || '').trim();
   const srcText = hasContent ? ch.content : ch.summary || ch.outline || '';
   const source = hasContent ? '正文' : '摘要';
@@ -1402,15 +1457,16 @@ async function syncOneChapter(project, ch, charNames) {
   if (old.length && old.every((t) => t.sourceHash === hash)) {
     return { chapterId: ch.id, title: ch.title, status: 'skipped', created: 0, events: [] };
   }
-  const clipped = srcText.length > 6000 ? srcText.slice(0, 6000) : srcText;
+  const clipped = clipHeadTail(srcText, 8000, 0.3);
   const system =
     `你是长篇历史小说《${project.title}》的时间线编辑。${project.era ? '时代：' + project.era + '。' : ''}` +
     '你的任务：从给定章节文本中提取“故事时间线事件”，只输出 JSON，不要解释。';
   const prompt =
     `章节：${ch.title}\n文本类型：${hasContent ? '正文' : '章节摘要 / 细纲'}\n<<<文本开始>>>\n${clipped}\n<<<文本结束>>>\n` +
     (charNames ? `主要人物名单（characters 字段优先使用这些名字）：${charNames}\n` : '') +
+    (anchorText ? `时间锚点（date 必须顺着它往后推，正文没写年份就沿用锚点年号+本章月份，严禁默认写开篇年份）：${anchorText}\n` : '') +
     '请提取 1—3 条最重要的故事事件（若文本只有开场氛围没有明确事件，可只提 1 条概括）。返回 JSON 对象：\n' +
-    '{"events":[{"date":"故事内时间（如 天启二年 六月；文本未提及就留空串）","title":"事件标题（12—24 字）","place":"地点（可空）","characters":"涉及人物（逗号分隔，尽量用名单里的名字）","content":"一句话事件描述（30—80 字）"}]}\n' +
+    '{"events":[{"date":"故事内时间（顺延时间锚点；如 崇祯元年 六月；未提及具体日期也要写「锚点年号+本章出现的月份/季节」）","title":"事件标题（12—24 字）","place":"地点（可空）","characters":"涉及人物（逗号分隔，尽量用名单里的名字）","content":"一句话事件描述（30—80 字）"}]}\n' +
     '要求：只写文本里真实发生或明确计划的事，不推断后续；不要重复；只输出 JSON。';
   const out = await chat({
     messages: [
@@ -1462,6 +1518,10 @@ aiProjectRouter.post(
       .filter(Boolean)
       .slice(0, 60)
       .join('、');
+    const projectJson = p.toJSON();
+    const anchorOf = new Map(
+      data.chapters.map((c, i) => [c.id, buildTimeAnchor(projectJson, data.chapters, i, data.timeline)])
+    );
 
     // 并发 3 的小池子
     const results = [];
@@ -1470,7 +1530,7 @@ aiProjectRouter.post(
       while (cursor < valid.length) {
         const ch = valid[cursor++];
         try {
-          results.push(await syncOneChapter(p, ch, charNames));
+          results.push(await syncOneChapter(p, ch, charNames, anchorOf.get(ch.id) || ''));
         } catch (e) {
           results.push({ chapterId: ch.id, title: ch.title, status: 'error', error: (e && e.message) || String(e), created: 0, events: [] });
         }
@@ -1553,8 +1613,11 @@ aiProjectRouter.post(
       .map((c) => `${c.name}${c.alias ? '（' + c.alias + '）' : ''}｜${c.role || ''}｜${c.camp || ''}｜${c.status}`)
       .join('\n');
 
-    const clipped = srcText.length > 8000 ? srcText.slice(0, 8000) : srcText;
+    // 长章按“头 + 尾”取样：摘要/人物状态变化/时间线/快照必须覆盖章末，不能只看开头
+    const clipped = clipHeadTail(srcText, 10000, 0.3);
     const oldSummary = String(ch.summary || '').trim();
+    const curIdx = data.chapters.findIndex((c) => c.id === ch.id);
+    const anchorText = buildTimeAnchor(p.toJSON(), data.chapters, curIdx, data.timeline);
 
     const system =
       `你是长篇历史小说《${p.title}》的设定与大纲同步编辑。` +
@@ -1563,17 +1626,19 @@ aiProjectRouter.post(
       '只写正文里真实发生或明确交代的事，不推断后续、不编造；' +
       '新增人物只列本章首次出现、且不在「已有人物名单」里的人；' +
       '人物状态变化只列名单里确有、且本章发生了明确状态变化（如死亡、离场、身份改变）的人，name 必须与名单完全一致；' +
+      '事件 date 必须顺着时间锚点往后推，不得把年代写回开篇年份（如全书开篇天启二年，但本章已在崇祯元年，就写崇祯元年）；' +
       '只输出 JSON，不要解释。';
 
     const prompt =
       `【章节】${ch.title}\n` +
+      (anchorText ? `【时间锚点（事件 date 必须顺此往后推，正文没写年份就沿用锚点年号+本章月份，严禁默认写开篇年份）】${anchorText}\n` : '') +
       `【本章正文】\n<<<正文开始>>>\n${clipped}\n<<<正文结束>>>\n\n` +
       (oldSummary ? `【本章现有摘要（仅供参考，可覆盖）】\n${oldSummary}\n\n` : '') +
       `【已有人物名单（新增人物必须不在此列；状态变化必须用这里的精确名字）】\n${charList || '（空）'}\n\n` +
       '请输出一个 JSON 对象（字段如下）：\n' +
       '{"newCharacters":[{"name":"姓名","alias":"字号/别称(可空)","role":"身份/职业","camp":"阵营/归属","status":"在场","age":"年龄(数字或空)","appearance":"外貌/标志物(1句)","personality":"性格(1句)","relations":"人物关系(1句)","firstChapter":"首次出场(如 第3章 遗物)","tags":"标签(逗号分隔)","notes":"作者备注(剧情用途,1句)"}],' +
       '"characterUpdates":[{"name":"名单里的精确名字","status":"死亡|离场|在场(发生了状态变化才填)","role":"新身份(可选,可空)","relations":"新增关系(可选,可空)","notes":"状态变化备注(可选,可空)"}],' +
-      '"events":[{"date":"故事内时间(如 天启二年 六月;未提及留空串)","title":"事件标题(12-24字)","place":"地点(可空)","characters":"涉及人物(逗号分隔)","content":"一句话事件描述(30-80字)"}],' +
+      '"events":[{"date":"故事内时间（顺延时间锚点；如 崇祯元年 六月；正文未写年份就照锚点年号+本章月份写，不留空）","title":"事件标题(12-24字)","place":"地点(可空)","characters":"涉及人物(逗号分隔)","content":"一句话事件描述(30-80字)"}],' +
       '"summary":"本章摘要(150-250字,反映本章实际写成的剧情:开场场景、核心事件与转折、收束,便于 AI 据此续写下一章)",' +
       '"outlineImpact":"本章剧情对总纲/后续章节的影响提示(30-80字,如 某人已死亡后续需调整、某伏笔已部分揭示;没有可写 无)"}\n' +
       '要求：newCharacters 只列本章首次出场的新人物（若没有给空数组 []）；characterUpdates 只列有明确状态变化的（若没有给空数组 []）；events 提取 1-3 条最重要的故事事件（若只有氛围没有明确事件可只给 1 条）；summary 必须完整、能撑起续写；只输出 JSON。';
@@ -1598,7 +1663,11 @@ aiProjectRouter.post(
     for (const nc of newChars) {
       const name = String(nc.name).trim().slice(0, 40);
       if (!name) continue;
+      // 过滤明显不是人名/别名的群体或描述性条目（如「鸡笼奸细（三人）」「众水手」）
+      if (/[（(]/.test(name) || /(等人|众人|人们|一伙|一帮|数人|多人|三人|两人|四人|手下|喽啰|官兵|路人|百姓|难民)$/.test(name)) continue;
       if (existingChars.some((c) => c.name === name)) continue;
+      // 近名去重：避免「巧儿」「崔源之弟」这类与已建档人物重名/包含关系的条目重复建档
+      if (existingChars.some((c) => c.name.length >= 2 && name.length >= 2 && (c.name.includes(name) || name.includes(c.name)))) continue;
       const doc = await Character.create({
         projectId: p._id,
         name,
@@ -1625,7 +1694,8 @@ aiProjectRouter.post(
       const target = existingChars.find((c) => c.name === name);
       if (!target) continue;
       const patch = {};
-      if (['在场', '离场', '死亡'].includes(cu.status)) patch.status = cu.status;
+      // 死亡不可逆：全书回填同步时，早期章节不能把已死亡人物改回在场/离场
+      if (['在场', '离场', '死亡'].includes(cu.status) && !(target.status === '死亡' && cu.status !== '死亡')) patch.status = cu.status;
       if (cu.role && String(cu.role).trim()) patch.role = String(cu.role).trim().slice(0, 80);
       if (cu.relations && String(cu.relations).trim()) patch.relations = String(cu.relations).trim().slice(0, 200);
       if (cu.notes && String(cu.notes).trim()) patch.notes = String(cu.notes).trim().slice(0, 200);
@@ -1667,10 +1737,10 @@ aiProjectRouter.post(
       summaryUpdated = true;
     }
 
-    // 5) 剧情影响提示 → 记忆库（剧情决策）
+    // 5) 剧情影响提示 → 记忆库（剧情决策）；全书批量回填时可传 skipMemory 避免塞入大量「自动同步」记忆
     const outlineImpact = String(obj.outlineImpact || '').trim();
     let memDoc = null;
-    if (outlineImpact && outlineImpact !== '无') {
+    if (outlineImpact && outlineImpact !== '无' && body.skipMemory !== true) {
       const mem = await Memory.create({
         projectId: p._id,
         type: '剧情决策',
@@ -1693,6 +1763,7 @@ aiProjectRouter.post(
           ch,
           prevSnapshot: prevSnap,
           text: srcText,
+          anchorText,
         });
         if (snapRes && snapRes.snapshot) {
           stateSnapshot = snapRes.snapshot;

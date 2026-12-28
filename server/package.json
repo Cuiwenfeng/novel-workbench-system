@@ -10,6 +10,7 @@
     "seed": "node src/seed-cli.js",
     "migrate": "node src/migrate.js",
     "db:pull": "node src/migrate.js --pull",
+    "db:merge": "node src/migrate.js --merge",
     "db:push": "node src/migrate.js --push",
     "db:check": "node src/migrate.js --check"
   },
