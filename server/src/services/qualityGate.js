@@ -1,6 +1,7 @@
 // 代码级硬校验 + 深度AI味/阅读趣味体检 + 标杆文风抽样 + 独立低温度审稿门禁 + 定向修稿 + 场间状态交接 + 结构化状态快照
 import { chat, aiModels } from './ai.js';
 import { countWords } from '../utils.js';
+import { getProjectStyle, buildReviewSystem, buildRepairExtra } from './styleGuide.js';
 
 function parseJsonSafe(raw) {
   const t = String(raw || '')
@@ -95,7 +96,8 @@ const AI_TIC_RE =
 
 // 日期天气流水账开篇（无即时动作/冲突）
 const DULL_OPEN_WEATHER_RE = /(?:天还没亮|春寒|寒风|海风带着|夜色(?:深沉|如墨)|冷风|晨雾|夕阳西下|天色渐暗|微风拂过|雨越下越)/;
-const SHARP_OPEN_ACTION_RE = /[“"「]|(?:砸|踹|拍|摔|掀|劈|刺|撞|攥|扣|泼|骂|喝|喊|啐|血|棺|刀|枪|契|账|银|啪|咚|哗啦)/;
+const SHARP_OPEN_ACTION_RE = /[“"「]|(?:砸|踹|拍|摔|掀|劈|刺|撞|攥|扣|泼|骂|喝|喊|啐|血|棺|刀|枪|契|账|银)/;
+const SOUND_OPEN_RE = /^[“"「]?(?:咚|啪|砰|轰|咔嚓|哗啦|咣当|哐当|当啷|铮|呛啷|噗通|扑通|吱呀)[！!。…\s]{0,3}[”"」]?(?:$|一声|地)/;
 
 // 文艺金句式伪升华结尾
 const APHORISM_END_RE =
@@ -161,8 +163,34 @@ export const STYLE_PRESETS = {
   },
 };
 
-export function getStylePreset(id) {
-  return STYLE_PRESETS[id] || STYLE_PRESETS.ming_craft;
+export function getStylePreset(id, style = null) {
+  const preset = STYLE_PRESETS[id] || STYLE_PRESETS.ming_craft;
+  if (!style || style.preset === 'daming') return preset;
+  const tone = style.tone || style.genre || '本书调性';
+  const cool = (style.coolPoints || []).join(' / ') || '具体实利与局面推进';
+  const min = style.chapterWords || 2000;
+  const max = (style.targetWords || 2800) + 400;
+  if (preset.id === 'ming_craft') {
+    return {
+      ...preset,
+      prompt:
+        '\n\n【本轮文风策略：本书招牌·烟火冷幽默】\n' +
+        `- 用精准动词 + ${tone} + 接地气的土味比方写实推进；在硬核博弈与险局里穿插冷幽默反差与错位趣味；对话占 28%—42%，句句带动作与潜台词。`,
+    };
+  }
+  if (preset.id === 'banter_rich') {
+    return { ...preset, prompt: preset.prompt.replace(/晚明市井损话/g, '市井损话') };
+  }
+  if (preset.id === 'cool_payoff') {
+    return {
+      ...preset,
+      prompt:
+        '\n\n【本轮文风策略：强爽点·花式反杀】\n' +
+        `- 严禁憋屈忍气、严禁把主角写回无助受气包、严禁只靠嘴炮或凭空变钱翻盘！必须用具体可感的硬手段当场立威或拿到实利（${cool}）；\n` +
+        `- 放大「先质疑/嘲讽 → 实物/实招落地 → 旁观众人震服/对手当场破防 → 拿走实权或真金白银」的爆款爽感四拍，单章写足 ${min}—${max} 字。`,
+    };
+  }
+  return preset;
 }
 
 function stripDialogues(s) {
@@ -363,10 +391,13 @@ function aiFlavorScan(text, sampleRuns) {
     }
   }
 
-  // 11) 日期天气流水账开篇
+  // 11) 日期天气流水账开篇 & 拟声词套路开头
   const head2 = paras.slice(0, 2).join(' ');
   if (head2 && DULL_OPEN_WEATHER_RE.test(head2) && !SHARP_OPEN_ACTION_RE.test(head2)) {
     add('med', 'dull_opening', '天气流水账开篇', 1, '开篇前两段在报日期/天气，缺冲突动作或反常物件（前三句就该把人拉进戏里）');
+  }
+  if (paras[0] && SOUND_OPEN_RE.test(paras[0])) {
+    add('med', 'sound_opening', '拟声词套路开头', 1, `开篇用拟声词起手（「${paras[0].slice(0, 14)}」），AI套路感重，请改成人物动作、物件细节或对白自然切入`);
   }
 
   // 12) 文艺金句式伪升华结尾（排除带具体紧迫期限/冲突的破折号）
@@ -523,6 +554,10 @@ export function detectEngagement(text) {
   if (DULL_OPEN_WEATHER_RE.test(paras.slice(0, 2).join(' ')) && !SHARP_OPEN_ACTION_RE.test(paras.slice(0, 2).join(' '))) {
     opening -= 9;
     warnings.push('开篇在报日期天气，前两段缺少冲突动作或反常细节');
+  }
+  if (paras[0] && SOUND_OPEN_RE.test(paras[0])) {
+    opening -= 7;
+    warnings.push('开篇用拟声词（「咚！」「啪！」等）套路起手，请改成人物动作、反常物件或带刺对白自然切入');
   }
   if ((paras[0] || '').length <= 12 && (paras[1] || '').length <= 18 && !isDialoguePara(paras[0] || '')) {
     opening -= 3;
@@ -751,7 +786,8 @@ export function runDeterministicLint(text, opts = {}) {
 
   // 硬校验只拦真正的硬伤（现代违禁词、重复段、格式泄露、显式笔数算错、年代穿帮）；
   // AI 套话与重复微操统一归 detectAiFlavor 评分，不再重复拦截或把普通高频词判为 fatalCount！
-  for (const w of MODERN_WORDS) {
+  const extraBan = (opts && opts.style && opts.style.banWords) || (opts && opts.banWords) || [];
+  for (const w of new Set([...MODERN_WORDS, ...extraBan])) {
     const cnt = src.split(w).length - 1;
     if (cnt > 0) hits.push({ type: 'anachronism', severity: 'high', token: w, count: cnt, msg: `出现现代/出戏词「${w}」×${cnt}` });
   }
@@ -832,11 +868,13 @@ export function runDeterministicLint(text, opts = {}) {
   const eraYearM = String((opts && opts.era) || '').match(/(16[0-9]{2})/);
   const yearNum = Number(opts && opts.year) || (eraYearM ? Number(eraYearM[1]) : 0);
   const headDateSample = src.slice(0, 300);
-  for (const rule of ANACHRONISM_WATCH) {
+  const watch = (opts && opts.style && opts.style.anachronismWatch) || (opts && opts.anachronismWatch) || ANACHRONISM_WATCH;
+  for (const rule of watch) {
     if (!src.includes(rule.token)) continue;
-    const triggered = yearNum ? yearNum <= rule.maxYear : rule.when.test(headDateSample);
+    const whenRe = typeof rule.when === 'string' ? new RegExp(rule.when) : rule.when;
+    const triggered = yearNum ? Number(rule.maxYear || 0) >= yearNum : (whenRe ? whenRe.test(headDateSample) : false);
     if (triggered) {
-      hits.push({ type: 'anachronism', severity: rule.severity, token: rule.token, count: 1, msg: rule.msg });
+      hits.push({ type: 'anachronism', severity: rule.severity || 'high', token: rule.token, count: 1, msg: rule.msg });
     }
   }
 
@@ -925,26 +963,13 @@ export function formatSceneBridge(bridge) {
  * 3) 独立低温度审稿门禁（既抓逻辑硬伤，也抓结构性AI味与枯燥无趣）
  * ================================================================ */
 export async function reviewChapterDraft({ project, ch, writeContext, plan, draft, lintReport, aiFlavorReport, engagementReport }) {
-  const lint = lintReport || runDeterministicLint(draft);
+  const style = await getProjectStyle(project && project._id, project);
+  const lint = lintReport || runDeterministicLint(draft, { era: project && project.era, style });
   const af = aiFlavorReport || detectAiFlavor(draft, null);
   const eng = engagementReport || detectEngagement(draft);
   const clippedDraft = clipHeadTail(draft, 12000, 0.3);
   const models = aiModels();
-
-  const system =
-    `你是长篇历史小说《${project.title}》的毒舌金牌审校主编（只抓真硬伤与真无聊处，不吹捧、不乱删好笑鲜活的土味比喻和烟火句子）。` +
-    '你的职责是逐条严查：\n' +
-    '1）**前后矛盾与逻辑硬伤（logic/continuity）**：对照写作包核查时间、地点、物权归属、人物已知信息、伤病状态与势力立场是否自洽；\n' +
-    '2）**数字与工艺硬伤（logic）**：若本章有对账/交易/工坊耗料戏，加减换算是否算平、工艺试错是否符合《晚明》式渐进逻辑（有匠人/物料/成本）；\n' +
-    '3）**人设与底牌失真（continuity）**：严防把主角写懦弱、憋屈或清高圣人（他外冷内护短、该自肥必自肥；若写作包显示他身边已有亲卫/匠师/硬货却被写成无助穷书生任人欺负，标 med 指出），也防配角降智或工具化；\n' +
-    '4）**对白失真（dialogue）**：答非所问、打哑谜、配角沦为只会问“多大/那怎么办”的捧哏问答机，或借角色嘴直接念大纲；\n' +
-    '5）**深层结构性 AI 味（ai_flavor）**：碎片回车装酷段、旁白自问自答、PPT式分条排比汇报、无信息量动作复读、破折号过多、文艺金句结尾；\n' +
-    '6）**爽点不足 / 憋屈 / 套路重复 / 字数不足（boring / hook）**：开篇报日期天气不入戏、整章只憋屈挨打或光聊天记账无任何即时兑付/实利落袋、又用老套路“掏账本算数字”强行翻盘、缺现场烟火与对手破防反应、章末软趴趴；若整章成稿低于 3000 汉字，标 med 提醒扩实冲突与现场质感；\n' +
-    '7）**章末无谓呻吟（ending_sigh）**：事件已收束却在末尾硬补叹气、感慨、决心或心理总结，应停在具体动作、突发异变或带刺短话上；\n' +
-    '8）**非金融章硬套算账腔/打卡清点家底（ledger_talk / asset_ledger）**：正常商战、对账、筹资章可以自然谈银钱与条款；但非算账日常/动作/工坊章若满篇强扯“这笔账/折银几钱”或每章打卡式盘点主角随身几两几文、当票算盘，标 med 指出删改处。\n' +
-    '9）**称呼铁律与史实地理气候/现代词（address / anachronism，前 200 章已全书修订，严禁回退）**：主角严禁自称表字「溯之/我崔溯之」或「松江崔……」，旁白用「崔源」；下属称「东家」；何守真严禁自称「老夫子」（自称老夫/老朽，他人称何先生/何老先生）；禁「班长/亲兵小队长/荷兰百总/老夫子/龙体/太医/御案/圣裁/见驾/长官大人/鲁老哥/林姑娘/巧姐/苏娘子/钱先生/素商姐姐/李旦爷/三太公/字一官/郑一官兄」；赵虎是陕西人非辽东人，林砚秋第 179 章后称「林统领」，一号铳是早代燧发铳（禁火绳）；澎湖台南无雪无冻土冰碴飞霜，热兰遮城在赤崁西南/南岸，1641 前荷馆在平户，1622 无热兰遮城，1627 马六甲属葡萄牙；禁「「」『』」及百分之/成本/利润/分红/方案/会议/工业/基建/水泥灰/产线/现金牛/支票/经纪/防火墙/经商执照/做空/崩盘/挤兑/套现/兜底/死线/动能/三观/破防/大冤种/夹心饼干/核爆/底裤/裤衩/截胡/东亚等现代词。凡命中上述任一条，标 high 并给出原句与替换。\n' +
-    '10）**人物/地点漂移与新造实体（new_entity）**：逐条对照写作包里的人物卡、本章细纲、设定与时间线：① 正文具名人物是否被换了身份、年龄、称呼、所在地、伤病或阵营；② 是否凭空出现写作包与细纲都没有的具名人物、地名、商号、船名、官职或组织。推动主线或与人物库冲突的标 high；细纲允许的一次性路人标 low 不拦。\n' +
-    '只输出 JSON，不要解释。';
+  const system = buildReviewSystem(project || {}, style);
 
   const user =
     `【参考基准（章节写作包，一切以此为准）】\n${String(writeContext || '').slice(0, 16000)}\n` +
@@ -1003,6 +1028,7 @@ export async function reviewChapterDraft({ project, ch, writeContext, plan, draf
  * 4) 定向外科修稿（修硬伤 + 救活平淡/AI腔段落，绝不把鲜活文笔修死）
  * ================================================================ */
 export async function repairDraft({ project, draft, review, writeContext }) {
+  const style = await getProjectStyle(project && project._id, project);
   const highAndMed = (review.issues || []).filter((x) => x.severity === 'high' || x.severity === 'med');
   const lintHits = ((review.lint && review.lint.hits) || []).filter((h) => h.severity === 'high' || h.severity === 'med');
   if (!highAndMed.length && !lintHits.length) return { content: draft, repaired: false, usage: null };
@@ -1036,9 +1062,9 @@ export async function repairDraft({ project, draft, review, writeContext }) {
           `【原文（约 ${countWords(src)} 字）】\n<<<原文开始>>>\n${clipHeadTail(src, 12000, 0.3)}\n<<<原文结束>>>\n\n` +
           '改稿铁律：\n' +
           '1. 修逻辑/数字/连续性时严格对齐基准；如涉及算账或耗料戏须核平细目。\n' +
-          '2. 修 AI 腔（ai_flavor / ending_sigh / ledger_talk / asset_ledger）时：合并装酷碎片短段为扎实自然段，删掉旁白自问自答、PPT排比、章末文艺金句或多余叹气/心理独白，去掉非算账场景里强塞的家底清单与算账口号。\n' +
+          '2. 修 AI 腔（ai_flavor / ending_sigh / ledger_talk / asset_ledger）时：合并装酷碎片短段为扎实自然段，删掉旁白自问自答、PPT排比、章末文艺金句或多余叹气/心理独白，去掉非本书适用场景里强塞的家底清单与口号。\n' +
           '3. 修枯燥/对白（boring/dialogue/hook）时：给配角加上真实私心与小动作，补足现场烟火物件或冷幽默反差，让对话直接接茬带刺。\n' +
-          '4. 修称呼/史实/地理气候/现代词（address / anachronism）时：严格按全书称呼铁律与史实硬禁区逐处替换为明代地道称呼与古风表达，绝不回退旧称、不引入现代词或气候穿帮。\n' +
+          buildRepairExtra(style) +
           '5. 严禁通过删段落或大幅缩水字数偷懒（改后字数不少于原文 88%）。直接输出完整正文。',
       },
     ],
@@ -1052,7 +1078,7 @@ export async function repairDraft({ project, draft, review, writeContext }) {
   if (!fixed || countWords(fixed) < countWords(src) * 0.86) {
     return { content: src, repaired: false, usage: out.usage, skippedReason: '修稿结果长度异常（不足原稿 86%，可能丢了章末内容），已保留原稿' };
   }
-  return { content: fixed, repaired: true, usage: out.usage, model: out.model, lintAfter: runDeterministicLint(fixed, { era: project.era }) };
+  return { content: fixed, repaired: true, usage: out.usage, model: out.model, lintAfter: runDeterministicLint(fixed, { era: project.era, style }) };
 }
 
 /* ================================================================

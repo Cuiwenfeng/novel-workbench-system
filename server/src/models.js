@@ -186,6 +186,47 @@ const memorySchema = new Schema(
   baseOpts
 );
 
+/* ------------------------------ 作品写作风格（按作品隔离） ------------------------------ */
+const projectStyleSchema = new Schema(
+  {
+    projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, unique: true, index: true },
+    name: { type: String, default: '通用历史小说风格' },
+    genre: { type: String, default: '' },
+    preset: { type: String, default: 'custom' },
+    tone: { type: String, default: '' },
+    // 各规则块标题（允许每本书自定义，缺省用通用标题）
+    titles: { type: Schema.Types.Mixed, default: () => ({}) },
+    // 每章目标/最低字数（驱动 /ai/plan 与审稿门禁）
+    chapterWords: { type: Number, default: 3000, min: 500 },
+    targetWords: { type: Number, default: 3400, min: 500 },
+    // 文风灵魂（骨 / 爽 / 魂 / 肉 / 主角定位）
+    styleDna: { type: [String], default: () => [] },
+    // ❌ AI腔死水 vs ✅ 活人好戏 示例
+    demos: { type: [String], default: () => [] },
+    // 爽点清单（供 /ai/plan 与写作提示轮换）
+    coolPoints: { type: [String], default: () => [] },
+    // 番茄网文爆款写法规范（首页见山 / 黄金三章 / 章末留钩 / 金手指参与剧情 / 情绪曲线等）
+    craftRules: { type: [String], default: () => [] },
+    // 事实与逻辑红线
+    rules: { type: [String], default: () => [] },
+    // 称呼铁律
+    addressRules: { type: [String], default: () => [] },
+    // 史实 / 地理 / 气候 / 器物 / 时代合规硬禁区
+    eraRules: { type: [String], default: () => [] },
+    // AI 腔死穴（留空则使用全局通用六条）
+    aiFlavorRules: { type: [String], default: () => [] },
+    // 按作品追加的禁用词
+    banWords: { type: [String], default: () => [] },
+    // 按作品年代禁忌词（{ token, maxYear, when, severity, msg }）
+    anachronismWatch: { type: [Schema.Types.Mixed], default: () => [] },
+    // 审稿 / 修稿附加条款
+    reviewRules: { type: [String], default: () => [] },
+    repairRules: { type: [String], default: () => [] },
+    notes: { type: String, default: '' },
+  },
+  baseOpts
+);
+
 const chapterRevisionSchema = new Schema(
   {
     projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
@@ -229,6 +270,7 @@ function watchWrites(schema, kind) {
 }
 
 watchWrites(projectSchema, 'global');
+watchWrites(projectStyleSchema, 'global');
 watchWrites(chapterSchema, 'chapters');
 watchWrites(characterSchema, 'global');
 watchWrites(settingSchema, 'global');
@@ -238,6 +280,7 @@ watchWrites(libraryItemSchema, 'global');
 watchWrites(memorySchema, 'global');
 
 export const Project = mongoose.model('Project', projectSchema);
+export const ProjectStyle = mongoose.model('ProjectStyle', projectStyleSchema);
 export const Chapter = mongoose.model('Chapter', chapterSchema);
 export const ChapterRevision = mongoose.model('ChapterRevision', chapterRevisionSchema);
 export const Character = mongoose.model('Character', characterSchema);
@@ -249,6 +292,7 @@ export const Memory = mongoose.model('Memory', memorySchema);
 
 export const MODELS = {
   Project,
+  ProjectStyle,
   Chapter,
   ChapterRevision,
   Character,
@@ -260,4 +304,4 @@ export const MODELS = {
 };
 
 // 删除作品时需要清理的全部子集合
-export const CHILD_MODELS = [Chapter, ChapterRevision, Character, Setting, Timeline, Foreshadow, LibraryItem, Memory];
+export const CHILD_MODELS = [ProjectStyle, Chapter, ChapterRevision, Character, Setting, Timeline, Foreshadow, LibraryItem, Memory];

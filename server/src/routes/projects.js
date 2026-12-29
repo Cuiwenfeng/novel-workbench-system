@@ -6,6 +6,10 @@ import {
 import { seedProject, clearProjectData, defaultSampleMeta, emptyProjectMeta } from '../seed.js';
 import { asyncH, HttpError, countWords, dateStr, toNum } from '../utils.js';
 import { loadProject } from '../middleware.js';
+import {
+  getProjectStyle, saveProjectStyle, resetProjectStyle, cloneProjectStyle,
+  PRESET_LABELS, BUILTIN_PRESETS, clearProjectStyleCache,
+} from '../services/styleGuide.js';
 
 const router = Router();
 
@@ -212,6 +216,47 @@ router.post('/import', asyncH(async (req, res) => {
   }
 
   res.status(201).json(project.toJSON());
+}));
+
+/* ------------------------------ 写作风格（按作品隔离） ------------------------------ */
+router.get('/styles/presets', (req, res) => {
+  res.json({
+    labels: PRESET_LABELS,
+    presets: Object.fromEntries(
+      Object.entries(BUILTIN_PRESETS).map(([k, v]) => [k, {
+        name: v.name, genre: v.genre, tone: v.tone,
+        chapterWords: v.chapterWords, targetWords: v.targetWords,
+        coolPoints: v.coolPoints, notes: v.notes,
+      }])
+    ),
+  });
+});
+
+router.get('/:pid/style', loadProject, asyncH(async (req, res) => {
+  res.json(await getProjectStyle(req.project._id, req.project));
+}));
+
+router.patch('/:pid/style', loadProject, asyncH(async (req, res) => {
+  const style = await saveProjectStyle(req.project._id, req.body || {});
+  clearProjectStyleCache(req.project._id);
+  res.json(style);
+}));
+
+router.post('/:pid/style/reset', loadProject, asyncH(async (req, res) => {
+  const preset = str(req.body && req.body.preset) || 'default';
+  if (!BUILTIN_PRESETS[preset]) throw new HttpError(400, '未知风格预设：' + preset);
+  const style = await resetProjectStyle(req.project._id, preset);
+  clearProjectStyleCache(req.project._id);
+  res.json(style);
+}));
+
+router.post('/:pid/style/clone', loadProject, asyncH(async (req, res) => {
+  const fromPid = str(req.body && req.body.fromPid).trim();
+  if (!fromPid) throw new HttpError(400, '缺少来源作品 fromPid');
+  if (!mongoose.isValidObjectId(fromPid)) throw new HttpError(400, '来源作品 ID 格式不正确');
+  const style = await cloneProjectStyle(fromPid, req.project._id);
+  clearProjectStyleCache(req.project._id);
+  res.json(style);
 }));
 
 /* ------------------------------ 作品详情 / 更新 / 删除 ------------------------------ */

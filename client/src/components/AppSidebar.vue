@@ -11,6 +11,7 @@ const NAV = [
   { v: 'dashboard', label: '总览', icon: '◉', to: '/' },
   { v: 'writing', label: '写作台', icon: '✎', to: '/writing' },
   { v: 'outline', label: '大纲', icon: '▦', to: '/outline' },
+  { v: 'style', label: '写作风格', icon: '◈', to: '/style' },
   { v: 'characters', label: '人物库', icon: '☰', to: '/characters' },
   { v: 'settings', label: '世界观', icon: '❖', to: '/world' },
   { v: 'timeline', label: '时间线', icon: '◷', to: '/timeline' },

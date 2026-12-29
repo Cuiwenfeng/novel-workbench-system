@@ -4,6 +4,7 @@ const routes = [
   { path: '/', name: 'dashboard', component: () => import('./views/DashboardView.vue'), meta: { label: '总览', en: 'DASHBOARD' } },
   { path: '/writing', name: 'writing', component: () => import('./views/WritingView.vue'), meta: { label: '写作台', en: 'WRITING', noScroll: true } },
   { path: '/outline', name: 'outline', component: () => import('./views/OutlineView.vue'), meta: { label: '大纲', en: 'OUTLINE' } },
+  { path: '/style', name: 'style', component: () => import('./views/StyleView.vue'), meta: { label: '写作风格', en: 'STYLE' } },
   { path: '/characters', name: 'characters', component: () => import('./views/CharactersView.vue'), meta: { label: '人物库', en: 'CHARACTERS' } },
   { path: '/world', name: 'settings', component: () => import('./views/WorldView.vue'), meta: { label: '世界观', en: 'WORLD' } },
   { path: '/timeline', name: 'timeline', component: () => import('./views/TimelineView.vue'), meta: { label: '时间线', en: 'TIMELINE' } },

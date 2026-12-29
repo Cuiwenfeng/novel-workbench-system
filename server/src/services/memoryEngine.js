@@ -186,8 +186,8 @@ export function recallCrossChapterPassages({
 export function buildTemporalLedger({ chapters = [], currentIdx = -1, castNames = [] } = {}) {
   if (currentIdx <= 0) return null;
   const prior = chapters.slice(0, currentIdx);
-  // 快照距当前章超过 6 章即视为过期：绝不把几十章前的旧状态当“当前状态”喂给模型（长书漂移元凶）
-  const FRESH_WINDOW = 6;
+  // 快照距当前章超过 12 章即视为过期：既容忍中途跳过几章细纲，又绝不把几十章前的陈旧状态当“当前状态”喂给模型
+  const FRESH_WINDOW = 12;
 
   let latestTime = '';
   let latestLocation = '';

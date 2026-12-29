@@ -4,6 +4,7 @@ import { loadProjectData } from '../services/data.js';
 import { runDeterministicLint } from '../services/qualityGate.js';
 import { extractArithmeticHints } from '../services/context.js';
 import { asyncH, countWords } from '../utils.js';
+import { getProjectStyle } from '../services/styleGuide.js';
 
 const router = Router({ mergeParams: true });
 
@@ -11,6 +12,7 @@ router.get(
   '/audit',
   asyncH(async (req, res) => {
     const p = req.project;
+    const st = await getProjectStyle(p._id, p);
     const data = await loadProjectData(p._id);
     const chapters = data.chapters || [];
     const characters = data.characters || [];
@@ -42,11 +44,11 @@ router.get(
         totalWrittenWords += wc;
         if (hasSnapshot) snapshotCount++;
       }
-      const lint = hasContent ? runDeterministicLint(text, { era: p.era }) : null;
+      const lint = hasContent ? runDeterministicLint(text, { era: p.era, style: st }) : null;
       if (lint && lint.highCount === 0 && lint.medCount === 0) lintCleanCount++;
 
-      const minOk = idx + 1 >= 44 ? 3000 : 2200;
-      const maxOk = idx + 1 >= 44 ? 5000 : 3600;
+      const minOk = Math.max(1200, st.chapterWords - 600);
+      const maxOk = st.targetWords + 600;
       let wordStatus = 'empty';
       if (wc > 0 && wc < minOk) wordStatus = 'short';
       else if (wc >= minOk && wc <= maxOk) wordStatus = 'ok';

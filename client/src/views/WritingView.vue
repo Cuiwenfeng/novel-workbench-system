@@ -409,25 +409,9 @@ function goContext() {
 
 /* ---------- AI 助手（DeepSeek） ---------- */
 const AI_TASKS = [
-  { k: 'fromSummary', label: '✦ 按脚本写整章', hint: '按高能戏剧分镜脚本写出至少 3000 字完整章节（默认两幕连贯大戏，冲突不断、章末活钩子）', words: 3200, presets: [3000, 3200, 3500] },
-  { k: 'rehearse', label: '🎭 戏台排演', hint: '先排一场 600—950 字带私心与锋芒的活人对手戏，满意后一键融进整章！彻底告别木头配角与无聊流水账', words: 0, presets: [] },
-  { k: 'dramatize', label: '🔥 去AI提趣味', hint: '专治“一股AI味、枯燥像流水账”：合并碎片回车、杀自问自答、救活配角捧哏对白、补烟火反差与活钩子', words: 0, presets: [] },
-  { k: 'continue', label: '按脚本续写', hint: '接当前正文继续往下演透下一幕戏', words: 1200, presets: [800, 1200, 2000, 2800] },
-  { k: 'polish', label: '精细润色', hint: '保情节与数字，专修腔调、节奏与烟火质感', words: 0, presets: [] },
-  { k: 'check', label: '毒舌体检', hint: '深层AI味 / 枯燥点 / 现代词 / 人设 / 史实 / 伏笔', words: 0, presets: [] },
-  { k: 'free', label: '自由指令', hint: '按你的要求协助', words: 0, presets: [] },
-];
-const WRITE_MODES = [
-  { k: 'twoPart', label: '两幕连贯（推荐）', tip: '上半幕入戏拉扯 + 下半幕反转留钩，连贯不断档、无碎片缝合感' },
-  { k: 'singlePass', label: '一气呵成（单遍）', tip: '整章单遍直出，最适合单场景高密度辩论/算账戏' },
-  { k: 'scenes', label: '精细分场（4场）', tip: '四场逐段推进+交接卡，适合多地点频繁切换章节' },
-];
-const STYLE_PRESETS = [
-  { k: 'ming_craft', label: '本书招牌·烟火冷幽默', tip: '硬核考据 × 冷幽默反差 × 晚明烟火白描（默认）' },
-  { k: 'cool_payoff', label: '强爽点·花式反杀', tip: '工艺降维 / 律法拍死 / 借刀做局 / 血性护短即时兑付，绝不憋屈、不总靠算账' },
-  { k: 'plainspoken', label: '极致白描脱水', tip: '砍光副词泡沫与心理独白，冷硬如刀（适合危机/清算/战事章）' },
-  { k: 'banter_rich', label: '市井群像损话', tip: '高密度鲜活群像互怼、底层小聪明与错位喜剧（适合酒肆/码头/讲价/收人章）' },
-  { k: 'high_tension', label: '密室高压智斗', tip: '密闭空间对峙、信息差层层剥皮、筹码与规则步步紧逼（适合对账/谈判/掀桌章）' },
+  { k: 'fromSummary', label: '✦ 一键生成全文', hint: '自动按本书写作风格与细纲生成分镜脚本，一气呵成写出完整章节并自动审稿修稿', words: 2800, presets: [2400, 2800, 3200] },
+  { k: 'dramatize', label: '🔥 去AI精修', hint: '保留情节与数字，彻底清除 AI 咆哮体感叹号与套话、修正称呼现代词、救活对白与节奏', words: 0, presets: [] },
+  { k: 'continue', label: '✦ 续写', hint: '承接当前正文继续往下演透下一幕大戏', words: 1200, presets: [1200, 2000, 2800] },
 ];
 const ai = reactive({
   open: false,
@@ -438,10 +422,11 @@ const ai = reactive({
   withLibrary: false,
   autoReview: true,
   loading: false,
+  stageText: '',
   result: '',
   error: '',
   meta: '',
-  targetWords: 3200,
+  targetWords: 2800,
   // 戏台排演参数与挂接脚本
   rehearseOpponent: '',
   rehearseConflict: '',
@@ -452,12 +437,12 @@ const ai = reactive({
   crossAudit: null,
   crossAuditBusy: false,
   crossAuditExpanded: true,
-  // 章节戏剧分镜脚本（打开 AI 助手自动按总纲 + 本章细纲生成并缓存）
+  // 章节戏剧分镜脚本（默认折叠，点击「一键生成全文」时若为空将自动生成）
   plan: '',
   planLoading: false,
   planError: '',
   planCached: false,
-  planExpanded: true,
+  planExpanded: false,
   planChapterId: null,
   // 本章章节数据包预览抽屉（只读，GET /chapters/:cid/pack）
   packOpen: false,
@@ -650,22 +635,22 @@ function openAi() {
   ai.result = '';
   ai.error = '';
   ai.meta = '';
+  ai.stageText = '';
   ai.crossAudit = null;
-  ai.planExpanded = true;
-  // 本章不足 1800 字 → 默认「按思路完善整章（2800 字）」；已写较长 → 默认「按思路续写」
-  selectAiTask(countWords(c.content) < 1800 ? 'fromSummary' : 'continue');
+  ai.planExpanded = false;
+  // 默认直接定位到「一键生成全文」，打开即可一键出稿
+  selectAiTask('fromSummary');
   if (ai.planChapterId !== c.id) {
     ai.plan = c.writingPlan || '';
     ai.planError = '';
-    ai.planCached = false;
+    ai.planCached = !!c.writingPlan;
+    ai.planChapterId = c.id;
     ai.rehearsalScript = '';
     ai.rehearseOpponent = '';
     ai.rehearseConflict = '';
     ai.memoryMeta = null;
   }
   ai.open = true;
-  // 打开即自动根据总纲与本章简介生成（或命中缓存秒开）本章写作思路
-  loadChapterPlan(false);
 }
 
 function closeAi() {
@@ -722,7 +707,7 @@ async function runAi(rehearseRefine = false) {
   const c = ch.value;
   if (!c || ai.loading || ai.planLoading) return;
   ai.loading = true;
-  const prevRehearsal = rehearseRefine && ai.task === 'rehearse' ? ai.result : '';
+  ai.stageText = '';
   ai.result = '';
   ai.error = '';
   ai.meta = '';
@@ -733,38 +718,40 @@ async function runAi(rehearseRefine = false) {
   ai.engagementBefore = null;
   try {
     await flushNow();
-    if (ai.task === 'rehearse') {
-      const res = await api.post(`/projects/${store.currentId}/ai/rehearse`, {
+
+    // 一键生成全文：若尚无分镜脚本，先自动生成脚本再无缝衔接写出整章
+    if (ai.task === 'fromSummary' && !ai.plan.trim()) {
+      ai.stageText = '① 正在按本书风格与细纲自动生成分镜脚本…';
+      const planRes = await api.post(`/projects/${store.currentId}/ai/plan`, {
         chapterId: c.id,
-        opponent: ai.rehearseOpponent.trim(),
-        conflictSeed: ai.rehearseConflict.trim(),
-        directorNote: ai.instruction.trim(),
-        prevScript: prevRehearsal,
-        stylePreset: ai.stylePreset,
+        force: false,
+        withLibrary: false,
+        targetWords: ai.targetWords || 2800,
+        instruction: ai.instruction.trim(),
       });
-      ai.result = res.script || '';
-      ai.aiFlavor = res.aiFlavor || null;
-      ai.engagement = res.engagement || null;
-      if (res.memoryMeta) ai.memoryMeta = res.memoryMeta;
-      if (ai.result) ai.planExpanded = false;
-      const u = res.usage || {};
-      const flavorTxt = ai.aiFlavor ? ` · 活人感 ${ai.aiFlavor.score}分` : '';
-      const engTxt = ai.engagement ? ` · 趣味 ${ai.engagement.score}分` : '';
-      ai.meta = `🎭 排演完成 · ${fmtNum(countWords(ai.result))} 字${flavorTxt}${engTxt} · 消耗 ${fmtNum((u.prompt_tokens || 0) + (u.completion_tokens || 0))} tokens`;
-      if (!ai.result) ai.error = 'AI 排演返回为空，请重试';
-      return;
+      ai.plan = planRes.plan || '';
+      ai.planCached = !!planRes.cached;
+      ai.planError = '';
+      if (planRes.memoryMeta) ai.memoryMeta = planRes.memoryMeta;
+      c.writingPlan = ai.plan;
     }
+
+    ai.stageText =
+      ai.task === 'fromSummary'
+        ? (ai.autoReview ? '② 正在一气呵成生成全文并执行自动审稿修稿…' : '② 正在按分镜脚本生成整章正文…')
+        : ai.task === 'dramatize'
+        ? '正在深度去 AI 腔并重塑对白与节奏…'
+        : '正在承接上文续写下一幕…';
 
     const res = await api.post(`/projects/${store.currentId}/ai/write`, {
       chapterId: c.id,
       task: ai.task,
-      writeMode: ai.task === 'fromSummary' ? ai.writeMode : undefined,
-      stylePreset: ai.stylePreset,
-      rehearsalScript: ai.rehearsalScript.trim() || undefined,
+      writeMode: ai.task === 'fromSummary' ? 'twoPart' : undefined,
+      stylePreset: 'ming_craft',
       instruction: ai.instruction.trim(),
       writingPlan: ai.plan.trim(),
       targetWords: ai.targetWords || (ai.task === 'fromSummary' ? 2800 : 1200),
-      withLibrary: ai.withLibrary,
+      withLibrary: false,
       autoReview: ai.autoReview,
     });
     if (ai.plan.trim()) c.writingPlan = ai.plan.trim();
@@ -776,20 +763,20 @@ async function runAi(rehearseRefine = false) {
     ai.engagementBefore = res.engagementBefore || null;
     if (res.memoryMeta) ai.memoryMeta = res.memoryMeta;
     ai.reviewExpanded = !!(ai.review && (!ai.review.passed || ai.review.repaired));
-    if (ai.result) ai.planExpanded = false; // 生成正文后自动折叠脚本，方便审阅正文
+    if (ai.result) ai.planExpanded = false;
     const u = res.usage || {};
     const gateTxt = ai.review && ai.review.score != null
       ? ` · 门禁 ${ai.review.score}分${ai.review.repaired ? '（已自动修稿）' : ai.review.passed ? '（通过）' : '（有待修项）'}`
       : '';
     const flavorTxt = ai.aiFlavor ? ` · 活人感 ${ai.aiFlavor.score}分` : '';
     const engTxt = ai.engagement ? ` · 趣味 ${ai.engagement.score}分` : '';
-    const modeLabel = res.writeMode === 'singlePass' ? ' · 单遍' : res.scenes ? ` · ${res.scenes === 2 ? '两幕连贯' : '分 ' + res.scenes + ' 场'}` : '';
-    ai.meta = `模型 ${res.model || 'deepseek'} · 生成 ${fmtNum(countWords(ai.result))} 字${modeLabel}${flavorTxt}${engTxt}${gateTxt} · 消耗 ${fmtNum((u.prompt_tokens || 0) + (u.completion_tokens || 0))} tokens`;
+    ai.meta = `生成 ${fmtNum(countWords(ai.result))} 字${flavorTxt}${engTxt}${gateTxt} · 消耗 ${fmtNum((u.prompt_tokens || 0) + (u.completion_tokens || 0))} tokens`;
     if (!ai.result) ai.error = 'AI 没有返回内容，请重试';
   } catch (e) {
     ai.error = e.message || '生成失败';
   } finally {
     ai.loading = false;
+    ai.stageText = '';
   }
 }
 
@@ -915,7 +902,9 @@ async function aiReplace() {
   applyBodyContent(c, ai.result.trim());
   ai.open = false;
   await flushNow();
-  store.toast('整章正文已写入并保存（可点「↶ 撤回」还原）');
+  store.toast('整章正文已写入，正在后台自动锁定本章记忆锚点（摘要 + 事实快照 + 人物时间线）…');
+  // 写完即自动锁记忆，杜绝忘记同步导致长书失忆与剧情漂移
+  syncChapter(true);
 }
 
 async function copyAi() {
@@ -1195,7 +1184,134 @@ async function aiSummarize() {
   }
 }
 
-/* ---------- 章节统一同步（写完一章后：人物库 / 时间线 / 摘要 / 大纲影响 一次同步） ---------- */
+/* ---------- 底部防漂移记忆面板（细纲 / 写后记忆与可编辑事实快照 / 全书记忆健康与10章里程碑） ---------- */
+const memDock = reactive({
+  tab: 'outline', // 'outline' | 'memory' | 'health'
+  collapsed: false,
+  snapSaving: false,
+  backfillBusy: false,
+  backfillProgress: '',
+  compressBusy: false,
+});
+
+const memHealth = computed(() => {
+  const chs = store.chapters || [];
+  const written = chs.filter((c) => countWords(c.content || '') >= 300);
+  const withSum = written.filter((c) => String(c.summary || '').trim());
+  const withSnap = written.filter((c) => c.stateSnapshot && typeof c.stateSnapshot === 'object');
+  const missing = written.filter((c) => !String(c.summary || '').trim() || !(c.stateSnapshot && typeof c.stateSnapshot === 'object'));
+  const milestones = (store.memory || []).filter((m) => String(m.tags || '').includes('阶段压缩') || /^阶段里程碑/.test(String(m.title || '')));
+  const expectedMilestones = Math.floor(written.length / 10);
+  return {
+    writtenCount: written.length,
+    sumCount: withSum.length,
+    snapCount: withSnap.length,
+    missing,
+    milestonesCount: milestones.length,
+    expectedMilestones,
+    needMilestone: expectedMilestones > milestones.length,
+  };
+});
+
+const snapForm = reactive({
+  time: '',
+  location: '',
+  cashOnHand: '',
+  summaryDelta: '',
+  keyItems: '',
+  debts: '',
+  openCommitments: '',
+});
+
+watch(
+  () => [ch.value && ch.value.id, ch.value && ch.value.stateSnapshot],
+  () => {
+    const s = (ch.value && ch.value.stateSnapshot && typeof ch.value.stateSnapshot === 'object') ? ch.value.stateSnapshot : {};
+    snapForm.time = s.time || '';
+    snapForm.location = s.location || '';
+    snapForm.cashOnHand = s.cashOnHand || '';
+    snapForm.summaryDelta = s.summaryDelta || '';
+    snapForm.keyItems = Array.isArray(s.keyItems) ? s.keyItems.join('；') : '';
+    snapForm.debts = Array.isArray(s.debts) ? s.debts.join('；') : '';
+    snapForm.openCommitments = Array.isArray(s.openCommitments) ? s.openCommitments.join('；') : '';
+  },
+  { immediate: true, deep: true }
+);
+
+const splitSemi = (v) => String(v || '').split(/[；;\n]+/).map((x) => x.trim()).filter(Boolean);
+
+async function saveSnapEdits() {
+  const c = ch.value;
+  if (!c || !store.currentId || memDock.snapSaving) return;
+  const prev = (c.stateSnapshot && typeof c.stateSnapshot === 'object') ? c.stateSnapshot : {};
+  const next = {
+    ...prev,
+    time: snapForm.time.trim(),
+    location: snapForm.location.trim(),
+    cashOnHand: snapForm.cashOnHand.trim(),
+    summaryDelta: snapForm.summaryDelta.trim(),
+    keyItems: splitSemi(snapForm.keyItems),
+    debts: splitSemi(snapForm.debts),
+    openCommitments: splitSemi(snapForm.openCommitments),
+  };
+  const hasAny = next.time || next.location || next.cashOnHand || next.summaryDelta || next.keyItems.length || next.debts.length || next.openCommitments.length || (Array.isArray(next.characters) && next.characters.length);
+  if (!hasAny) return;
+  memDock.snapSaving = true;
+  try {
+    await api.patch(`/projects/${store.currentId}/chapters/${c.id}`, { stateSnapshot: next });
+    c.stateSnapshot = next;
+  } catch (e) {
+    store.toast('保存事实快照失败：' + (e.message || '未知错误'), 'err');
+  } finally {
+    memDock.snapSaving = false;
+  }
+}
+
+async function backfillMissingMemory() {
+  if (!store.currentId || memDock.backfillBusy || tlBusy.value) return;
+  const list = memHealth.value.missing.slice(0, 5);
+  if (!list.length) {
+    store.toast('所有已写章节的摘要与事实快照均已齐全');
+    return;
+  }
+  memDock.backfillBusy = true;
+  let done = 0;
+  try {
+    await flushNow();
+    for (const target of list) {
+      memDock.backfillProgress = `正在锁记忆 (${done + 1}/${list.length})：${target.title}`;
+      const res = await api.post(`/projects/${store.currentId}/ai/chapter-sync`, { chapterId: target.id, force: true });
+      if (res.summaryUpdated && res.summary) target.summary = res.summary;
+      if (res.stateSnapshot) target.stateSnapshot = res.stateSnapshot;
+      done++;
+    }
+    await Promise.all([store.reload('characters'), store.reload('timeline'), store.reload('memory')]);
+    store.toast(`已补齐 ${done} 章的摘要、事实快照与人物/时间线记忆`);
+  } catch (e) {
+    store.toast(`补齐中断（已完成 ${done} 章）：` + (e.message || '未知错误'), 'err');
+  } finally {
+    memDock.backfillBusy = false;
+    memDock.backfillProgress = '';
+  }
+}
+
+async function compressMilestones() {
+  if (!store.currentId || memDock.compressBusy) return;
+  memDock.compressBusy = true;
+  try {
+    await flushNow();
+    const res = await api.post(`/projects/${store.currentId}/ai/memory-compress`, { batchSize: 10, force: false });
+    await store.reload('memory');
+    const n = (res.created && res.created.length) || 0;
+    store.toast(n ? `已压缩生成 ${n} 条 10 章阶段里程碑记忆，长书回溯防失忆已激活` : '当前阶段里程碑均已是最新');
+  } catch (e) {
+    store.toast(e.message || '阶段里程碑压缩失败', 'err');
+  } finally {
+    memDock.compressBusy = false;
+  }
+}
+
+/* ---------- 章节统一同步（写完一章后：人物库 / 时间线 / 摘要 / 事实快照 / 大纲影响 一次同步） ---------- */
 async function syncChapter(auto = false) {
   const c = ch.value;
   if (!c || tlBusy.value) return;
@@ -1376,36 +1492,153 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
           />
         </div>
 
-        <div class="summary-box">
-          <div class="summary-head">
-            <label>本章细纲 · outline（写前蓝图：本章必须演完的事件、目标、数字与章末钩子；进入写作包驱动 AI 生成，写完请勿覆盖）</label>
-          </div>
-          <textarea
-            class="chapter-summary"
-            placeholder="例：崔源在周记后堂一盏茶扒穿三处黑账，反提预支二两五钱与独掌船账权，章末落在三天奔七宝买棺…"
-            :value="ch.outline || ''"
-            @input="onOutlineInput"
-          ></textarea>
-        </div>
+        <!-- 防漂移记忆锚点面板（细纲 / 写后记忆与可编辑事实快照 / 全书记忆健康） -->
+        <div class="mem-dock" :class="{ collapsed: memDock.collapsed }">
+          <div class="mem-dock-bar">
+            <div class="mem-dock-tabs">
+              <button class="md-tab" :class="{ active: memDock.tab === 'outline' && !memDock.collapsed }" @click="memDock.tab = 'outline'; memDock.collapsed = false">
+                📝 写前细纲
+              </button>
+              <button class="md-tab" :class="{ active: memDock.tab === 'memory' && !memDock.collapsed }" @click="memDock.tab = 'memory'; memDock.collapsed = false">
+                🧠 写后记忆与快照
+              </button>
+              <button class="md-tab" :class="{ active: memDock.tab === 'health' && !memDock.collapsed }" @click="memDock.tab = 'health'; memDock.collapsed = false">
+                🛡 防漂移总览
+                <span v-if="memHealth.missing.length || memHealth.needMilestone" class="md-dot-warn"></span>
+              </button>
+            </div>
 
-        <div class="summary-box">
-          <div class="summary-head">
-            <label>本章摘要 · summary（写后梗概：实际写成了什么、关键转折与局面变化；供记忆、审计、导出与时间线使用）</label>
-            <button
-              class="btn btn-sm btn-ai"
-              :disabled="aiSummaryBusy || !ch.content.trim()"
-              :title="ch.content.trim() ? '用 DeepSeek 根据本章正文提炼摘要，只写 summary，不动 outline' : '本章还没有正文'"
-              @click="aiSummarize"
-            >
-              {{ aiSummaryBusy ? '提炼中…' : '✦ AI 提炼摘要' }}
-            </button>
+            <div class="mem-dock-status">
+              <span class="md-pill" :class="(ch.outline || '').trim() ? 'ok' : 'warn'">
+                细纲 {{ (ch.outline || '').trim() ? '✓' : '缺' }}
+              </span>
+              <span class="md-pill" :class="(ch.summary || '').trim() ? 'ok' : (ch.content || '').trim() ? 'warn' : ''">
+                摘要 {{ (ch.summary || '').trim() ? '✓' : '未提' }}
+              </span>
+              <span class="md-pill" :class="ch.stateSnapshot ? 'ok' : (ch.content || '').trim() ? 'warn' : ''">
+                快照 {{ ch.stateSnapshot ? '✓' : '未锁' }}
+              </span>
+              <span
+                v-if="memHealth.missing.length"
+                class="md-pill warn clickable"
+                title="点击查看缺失记忆的章节并一键补齐，避免长书遗忘"
+                @click="memDock.tab = 'health'; memDock.collapsed = false"
+              >
+                ⚠ {{ memHealth.missing.length }} 章未锁记忆
+              </span>
+            </div>
+
+            <div class="mem-dock-actions">
+              <button
+                class="btn btn-sm btn-neon"
+                :disabled="tlBusy || !(ch.content || '').trim()"
+                title="一次完成：提炼写后摘要 + 提取结构化事实快照（银钱/地点/物件/债务/人物已知信息）+ 同步人物库与时间线"
+                @click="syncChapter(false)"
+              >
+                {{ tlBusy ? '锁记忆中…' : '✦ 一键锁记忆' }}
+              </button>
+              <button class="btn btn-sm" @click="memDock.collapsed = !memDock.collapsed">
+                {{ memDock.collapsed ? '▸ 展开' : '▾ 收起' }}
+              </button>
+            </div>
           </div>
-          <textarea
-            class="chapter-summary"
-            placeholder="例：崔源当众算死红棺复利，逼退铁锤并记入黑账簿；章末背钱默奔赴河埠头…"
-            :value="ch.summary || ''"
-            @input="onSummaryInput"
-          ></textarea>
+
+          <div v-if="!memDock.collapsed" class="mem-dock-body">
+            <!-- Tab 1: 写前细纲 -->
+            <div v-if="memDock.tab === 'outline'" class="md-pane">
+              <textarea
+                class="chapter-summary md-ta"
+                rows="3"
+                placeholder="写前蓝图：本章必须演完的场景、核心冲突、爽点数字与章末钩子（进入写作包驱动 AI 生成，写完勿覆盖）"
+                :value="ch.outline || ''"
+                @input="onOutlineInput"
+              ></textarea>
+            </div>
+
+            <!-- Tab 2: 写后摘要 + 可编辑结构化事实快照（防假记忆传给后续章节） -->
+            <div v-else-if="memDock.tab === 'memory'" class="md-pane md-mem-split">
+              <div class="md-col">
+                <div class="md-col-head">
+                  <span>写后摘要 · summary（近景/中程记忆脉络）</span>
+                  <button class="link-btn" :disabled="aiSummaryBusy || !(ch.content || '').trim()" @click="aiSummarize">
+                    {{ aiSummaryBusy ? '提炼中…' : '↻ 仅提炼摘要' }}
+                  </button>
+                </div>
+                <textarea
+                  class="chapter-summary md-ta"
+                  rows="4"
+                  placeholder="点右上角「✦ 一键锁记忆」自动生成本章写后摘要与下方硬事实快照…"
+                  :value="ch.summary || ''"
+                  @input="onSummaryInput"
+                ></textarea>
+              </div>
+              <div class="md-col">
+                <div class="md-col-head">
+                  <span>硬事实快照 · Fact Sheet（传给下一章的硬约束，可直接手动纠错）</span>
+                  <span v-if="memDock.snapSaving" class="hint">保存中…</span>
+                  <button v-else class="link-btn" :disabled="ai.snapBusy || !(ch.content || '').trim()" @click="refreshSnapshot(true)">
+                    {{ ai.snapBusy ? '提取中…' : ch.stateSnapshot ? '↻ 重提快照' : '✦ 提取快照' }}
+                  </button>
+                </div>
+                <div class="md-snap-form">
+                  <label><span>季节/时点</span><input v-model="snapForm.time" placeholder="如：天启四年春 · 距长崎三日" @blur="saveSnapEdits" /></label>
+                  <label><span>结束地点</span><input v-model="snapForm.location" placeholder="如：福宁号底舱修械间" @blur="saveSnapEdits" /></label>
+                  <label><span>手头银钱</span><input v-model="snapForm.cashOnHand" placeholder="如：暗舱缴获碎银200余两" @blur="saveSnapEdits" /></label>
+                  <label><span>局面变化</span><input v-model="snapForm.summaryDelta" placeholder="如：拆穿80担私丝假账，结识鲁三/高猛/赵虎" @blur="saveSnapEdits" /></label>
+                  <label class="full"><span>关键物件（分号隔开）</span><input v-model="snapForm.keyItems" placeholder="如：长崎八百两死契；平户番馆洋文收条；六张叠片短弩" @blur="saveSnapEdits" /></label>
+                  <label class="full"><span>未结债务/约定（分号隔开）</span><input v-model="snapForm.openCommitments" placeholder="如：抵长崎烧死契改签二两月饷活契；明早王怀堵舱" @blur="saveSnapEdits" /></label>
+                </div>
+                <div v-if="ch.stateSnapshot && ch.stateSnapshot.characters && ch.stateSnapshot.characters.length" class="md-char-tags">
+                  <span v-for="(sc, si) in ch.stateSnapshot.characters.slice(0, 6)" :key="si" class="md-char-chip" :title="`${sc.location || ''}｜伤病:${sc.injuries || '无'}｜已知:${sc.knows || '—'}`">
+                    {{ sc.name }}·{{ sc.status || '在场' }}<template v-if="sc.knows">（知：{{ truncate(sc.knows, 14) }}）</template>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Tab 3: 防漂移总览（缺失记忆一键补齐 + 10章里程碑压缩） -->
+            <div v-else class="md-pane md-health-pane">
+              <div class="md-health-stats">
+                <div class="md-stat"><b>{{ memHealth.writtenCount }}</b><span>已写正文(章)</span></div>
+                <div class="md-stat"><b>{{ memHealth.sumCount }}/{{ memHealth.writtenCount }}</b><span>摘要已锁</span></div>
+                <div class="md-stat"><b>{{ memHealth.snapCount }}/{{ memHealth.writtenCount }}</b><span>事实快照已锁</span></div>
+                <div class="md-stat"><b>{{ memHealth.milestonesCount }}/{{ memHealth.expectedMilestones }}</b><span>10章阶段里程碑</span></div>
+                <div class="md-health-btns">
+                  <button
+                    class="btn btn-sm btn-neon"
+                    :disabled="memDock.backfillBusy || tlBusy || !memHealth.missing.length"
+                    title="每次批量补齐最多 5 章缺失的摘要、事实快照与人物/时间线同步"
+                    @click="backfillMissingMemory"
+                  >
+                    {{ memDock.backfillBusy ? (memDock.backfillProgress || '补齐中…') : `✦ 一键补齐缺失记忆（${Math.min(5, memHealth.missing.length)}章）` }}
+                  </button>
+                  <button
+                    class="btn btn-sm btn-ai"
+                    :disabled="memDock.compressBusy || memHealth.writtenCount < 10"
+                    title="每满 10 章压缩一条高密度阶段里程碑记忆，让第 100、300 章依然清晰记得早期大事"
+                    @click="compressMilestones"
+                  >
+                    {{ memDock.compressBusy ? '压缩中…' : '📦 压缩 10 章里程碑' }}
+                  </button>
+                </div>
+              </div>
+              <div v-if="memHealth.missing.length" class="md-missing-row">
+                <span class="hint">待锁记忆章节（点击跳转）：</span>
+                <button
+                  v-for="mc in memHealth.missing.slice(0, 10)"
+                  :key="mc.id"
+                  class="md-miss-chip"
+                  @click="selectChapter(mc.id); memDock.tab = 'memory'"
+                >
+                  {{ mc.title }}
+                </button>
+                <span v-if="memHealth.missing.length > 10" class="hint">等共 {{ memHealth.missing.length }} 章</span>
+              </div>
+              <div v-else class="hint" style="color: var(--green)">
+                ✓ 所有已写章节的摘要与结构化事实快照均已锁定，三层长记忆链条完整无断层。
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="editor-foot">
@@ -1681,79 +1914,18 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
         <div class="modal-body ai-panel-body">
           <div class="db-strip">
             <span class="db-strip-tag">已串联全库</span>
-            <span
-              v-for="s in dbSources"
-              :key="s.k"
-              class="db-chip"
-              :title="s.k === '大纲/资料' ? (ai.withLibrary ? '全量模式：已带入全部约 11 万字总纲与资料原文' : '智能关联（默认）：已自动按当前章提取总纲所属卷/阶段/单元切片 + 最相关的资料库考据') : ''"
-            >
-              {{ s.k }} {{ s.n }}<template v-if="s.k === '大纲/资料'"> · {{ ai.withLibrary ? '全量' : '智能关联' }}</template>
+            <span v-for="s in dbSources" :key="s.k" class="db-chip">
+              {{ s.k }} {{ s.n }}
             </span>
-          </div>
-
-          <!-- 三层分层长记忆与 BM25 跨章原文召回状态条 -->
-          <div v-if="ai.memoryMeta" class="db-strip" style="margin-top: -4px; opacity: 0.92">
-            <span class="db-strip-tag" style="color: var(--cyan)">🧠 长记忆召回</span>
             <span
-              v-if="ai.memoryMeta.budget"
+              v-if="ai.memoryMeta && ai.memoryMeta.budget"
               class="db-chip pack-chip"
               role="button"
               tabindex="0"
-              :title="'点击预览本章章节数据包（与喂给 AI 的是同一份；预算上限 ' + ai.memoryMeta.budget.limit + ' 字，超预算才降级）'"
+              title="预览本章章节数据包"
               @click="openPack"
               @keydown.enter.prevent="openPack"
-            >▤ 写作包 {{ ai.memoryMeta.budget.chars }} 字 · 预览</span>
-            <span class="db-chip">近景 {{ ai.memoryMeta.recentCount || 0 }} 章</span>
-            <span class="db-chip">中程 {{ ai.memoryMeta.rollingCount || 0 }} 章</span>
-            <span v-if="ai.memoryMeta.milestonesCount" class="db-chip">里程碑 {{ ai.memoryMeta.milestonesCount }}</span>
-            <span v-if="ai.memoryMeta.hasLedger" class="db-chip">时序实体账本 ✓</span>
-            <span v-if="ai.memoryMeta.returningCount" class="db-chip">隔章回忆卡 {{ ai.memoryMeta.returningCount }} 人</span>
-            <span
-              v-for="r in (ai.memoryMeta.recalled || []).slice(0, 4)"
-              :key="r.chapterId"
-              class="db-chip"
-              :title="'BM25 自动召回原段（' + r.chapterTitle + '）：' + r.preview"
-            >
-              召回 {{ r.chapterTitle }}
-            </span>
-          </div>
-
-          <!-- 自动生成的本章戏剧分镜脚本（依据总纲 + 本章细纲 + 全库资料） -->
-          <div class="ai-plan-box">
-            <div class="ai-plan-head">
-              <span class="ap-title">📋 本章戏剧分镜脚本（核心读点 / 开篇第一拍 / 两幕博弈 / 章末活钩子）</span>
-              <span v-if="ai.planLoading" class="ap-tag loading">生成中…</span>
-              <span v-else-if="ai.plan && ai.planCached" class="ap-tag cached">已缓存</span>
-              <span v-else-if="ai.plan" class="ap-tag">已生成 · 可直接修改</span>
-              <div class="ap-actions">
-                <button
-                  class="btn btn-sm"
-                  :disabled="ai.planLoading || ai.loading"
-                  title="结合最新细纲、上章结尾和下方补充要求重新生成戏剧脚本"
-                  @click="loadChapterPlan(true)"
-                >
-                  {{ ai.planLoading ? '生成中…' : '↻ 重新生成脚本' }}
-                </button>
-                <button v-if="ai.plan" class="btn btn-sm" @click="copyDiscussText(ai.plan)">复制</button>
-                <button class="btn btn-sm" @click="ai.planExpanded = !ai.planExpanded">
-                  {{ ai.planExpanded ? '收起' : '展开' }}
-                </button>
-              </div>
-            </div>
-            <div v-if="ai.planLoading" class="ai-loading" style="padding: 8px 2px">
-              <div class="loader"></div>
-              <span>正在梳理本章细纲、上一章结尾与人物私心，生成高能戏剧分镜脚本…</span>
-            </div>
-            <div v-else-if="ai.planError" class="ai-error">⚠ {{ ai.planError }}</div>
-            <textarea
-              v-else-if="ai.planExpanded"
-              v-model="ai.plan"
-              class="ai-plan-edit"
-              rows="7"
-              spellcheck="false"
-              placeholder="本章戏剧分镜脚本将自动显示在这里（核心读点 / 开篇第一拍 / 硬事实 / 上下两幕博弈 / 章末活钩子），可直接增删改；下方生成正文会严格按它执行…"
-              @blur="saveEditedPlan"
-            ></textarea>
+            >▤ 写作包 {{ ai.memoryMeta.budget.chars }} 字</span>
           </div>
 
           <div class="ai-task-row">
@@ -1769,7 +1941,7 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
               {{ t.label }}
             </button>
             <div v-if="activeAiTask.presets && activeAiTask.presets.length" class="ai-wc-row">
-              <span class="hint">目标字数：</span>
+              <span class="hint">字数：</span>
               <button
                 v-for="w in activeAiTask.presets"
                 :key="w"
@@ -1783,167 +1955,71 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
             </div>
           </div>
 
-          <div v-if="ai.task === 'fromSummary'" class="ai-task-row" style="align-items: center; margin-top: -2px">
-            <span class="hint">写作节奏：</span>
-            <button
-              v-for="m in WRITE_MODES"
-              :key="m.k"
-              class="wc-pill"
-              :class="{ active: ai.writeMode === m.k }"
-              :disabled="ai.loading"
-              :title="m.tip"
-              @click="ai.writeMode = m.k"
-            >
-              {{ m.label }}
-            </button>
-          </div>
-
-          <div v-if="['fromSummary', 'rehearse', 'dramatize', 'continue', 'polish'].includes(ai.task)" class="ai-task-row" style="align-items: center; margin-top: -2px">
-            <span class="hint">文风策略：</span>
-            <button
-              v-for="sp in STYLE_PRESETS"
-              :key="sp.k"
-              class="wc-pill"
-              :class="{ active: ai.stylePreset === sp.k }"
-              :disabled="ai.loading"
-              :title="sp.tip"
-              @click="ai.stylePreset = sp.k"
-            >
-              {{ sp.label }}
-            </button>
-          </div>
-
-          <div v-if="ai.rehearsalScript && ai.task !== 'rehearse'" class="db-strip" style="margin-top: -2px; border-color: rgba(62, 230, 255, 0.35)">
-            <span class="db-strip-tag" style="color: var(--cyan)">🎭 已挂接排演对手戏（{{ fmtNum(countWords(ai.rehearsalScript)) }} 字）</span>
-            <span class="hint">写整章/续写将自动融入其中的对白火花与人物私心</span>
-            <button class="link-btn" style="margin-left: auto" @click="ai.rehearsalScript = ''">取消挂接</button>
-          </div>
-
-          <div v-if="ai.task === 'rehearse'" style="display: grid; grid-template-columns: 1fr 2fr; gap: 8px">
-            <input
-              v-model="ai.rehearseOpponent"
-              class="inp"
-              :disabled="ai.loading"
-              placeholder="对手/配角（可留空，自动从本章细纲挑）如：刘疤脸、瘦猴"
-            />
-            <input
-              v-model="ai.rehearseConflict"
-              class="inp"
-              :disabled="ai.loading"
-              placeholder="冲突引子（可留空）如：崔源拿死人卯册逼问，刘疤脸装傻并搬出管事压人"
-            />
-          </div>
-
-          <div class="hint" style="margin-top: -4px">
-            <template v-if="ai.task === 'fromSummary'">
-              将依据<b>戏剧脚本 + 本章细纲 + 三层长记忆与跨章原文召回 + 标杆名场面切片</b>，以<b>{{ WRITE_MODES.find((x) => x.k === ai.writeMode)?.label }}</b>写出约 <b>{{ ai.targetWords }} 字</b>完整章节。
-            </template>
-            <template v-else-if="ai.task === 'rehearse'">
-              <b>先演对手戏再写章（破除木头配角与无聊流水账的终极解法）</b>：让对手/配角带着自己的私心、油滑或靠山和主角正面过招 600—950 字；排满意后可一键「✦ 带着这场排演写整章」！
-            </template>
-            <template v-else-if="ai.task === 'dramatize'">
-              <b>专治已有草稿“AI味重、没阅读兴趣”</b>：保留全部事件与硬数字，合并碎片回车、斩断旁白自问自答、清掉副词泡沫与翻译腔，把捧哏问答改活成带私心与冷幽默反差的交锋，换上硬核活钩子！
-            </template>
-            <template v-else-if="ai.task === 'continue'">
-              将承接本章已有正文，按上方脚本演透下一幕大戏（约 <b>{{ ai.targetWords }} 字</b>）。
-            </template>
-            <template v-else-if="ai.task === 'polish'">本次：精细润色本章全文，消掉扫描出的 AI 味病灶，保留土味比喻与烟火质感，不改情节与字数量级。</template>
-            <template v-else-if="ai.task === 'check'">本次：对照全库资料输出深层 AI 味、枯燥点与一致性毒舌体检报告（不改正文）。</template>
-            <template v-else>本次：按你的自由指令结合全库资料与脚本协助。</template>
-          </div>
+          <div class="hint" style="margin-top: -4px">{{ activeAiTask.hint }}</div>
 
           <textarea
             v-model="ai.instruction"
             class="inp"
             rows="2"
             :disabled="ai.loading"
-            placeholder="补充要求（可留空，修改思路或写正文都会优先遵守）：如「主角刚醒来要经历一番适应不要太突兀，不要无病呻吟的AI感叹和强行钩子」"
+            placeholder="补充要求（可留空）：如「重点写死账债转股交锋，收在船契落印那一拍」"
           ></textarea>
+
+          <!-- 可选折叠：分镜脚本（默认收起，一键生成全文时若为空会自动生成） -->
+          <div class="ai-plan-box">
+            <div class="ai-plan-head">
+              <span class="ap-title">📋 分镜脚本</span>
+              <span v-if="ai.planLoading" class="ap-tag loading">生成中…</span>
+              <span v-else-if="ai.plan" class="ap-tag cached">已就绪</span>
+              <span v-else class="ap-tag">点「一键生成全文」时自动生成</span>
+              <div class="ap-actions">
+                <button
+                  class="btn btn-sm"
+                  :disabled="ai.planLoading || ai.loading"
+                  @click="ai.planExpanded = true; loadChapterPlan(true)"
+                >
+                  {{ ai.planLoading ? '生成中…' : ai.plan ? '↻ 重生成' : '先看脚本' }}
+                </button>
+                <button v-if="ai.plan || ai.planError" class="btn btn-sm" @click="ai.planExpanded = !ai.planExpanded">
+                  {{ ai.planExpanded ? '收起' : '查看/编辑' }}
+                </button>
+              </div>
+            </div>
+            <div v-if="ai.planLoading" class="ai-loading" style="padding: 8px 2px">
+              <div class="loader"></div>
+              <span>正在梳理本章细纲与上章结尾，生成分镜脚本…</span>
+            </div>
+            <div v-else-if="ai.planError" class="ai-error">⚠ {{ ai.planError }}</div>
+            <textarea
+              v-else-if="ai.planExpanded"
+              v-model="ai.plan"
+              class="ai-plan-edit"
+              rows="6"
+              spellcheck="false"
+              placeholder="分镜脚本将自动生成在这里，可按需微调…"
+              @blur="saveEditedPlan"
+            ></textarea>
+          </div>
 
           <label class="toggle" style="padding-left: 0">
             <input type="checkbox" v-model="ai.autoReview" :disabled="ai.loading || ai.planLoading" />
             <span class="tk"></span>
             <span class="tt">
-              <b>写后自动审稿门禁 + 外科修稿（推荐开启）</b>
-              <small>生成后自动用低温度审校逻辑矛盾、算错数字、牛头不对马嘴对白、AI 套话与重复动作，发现硬伤自动修稿</small>
+              <b>写后自动审稿 + 外科修稿（推荐开启）</b>
+              <small>按「写作风格」规则自动查称呼、现代词、感叹号咆哮体与逻辑硬伤，发现问题直接修稿</small>
             </span>
           </label>
-
-          <label class="toggle" style="padding-left: 0">
-            <input type="checkbox" v-model="ai.withLibrary" :disabled="ai.loading || ai.planLoading" />
-            <span class="tk"></span>
-            <span class="tt">
-              <b>附带全库原文（默认智能关联；开启才把全部约 11 万字总纲与资料全文塞入）</b>
-              <small>关闭时用精准「章节写作包」（自动提取总纲当前卷/阶段/单元切片 + 相关资料考据 + 本章细纲 + 上章快照与结尾 + 出场人物卡），既不丢主线又不稀释注意力</small>
-            </span>
-          </label>
-
-          <!-- 本章结构化事实快照（JSON Fact Sheet） -->
-          <div class="ai-snap-box">
-            <div class="ai-plan-head">
-              <span class="ap-title">🗂 本章事实快照（JSON Fact Sheet · 下一章硬约束）</span>
-              <span v-if="ch.stateSnapshot" class="ap-tag cached">已记录</span>
-              <span v-else class="ap-tag">尚未提取</span>
-              <div class="ap-actions">
-                <button class="btn btn-sm" :disabled="ai.snapBusy || !(ch.content || '').trim()" @click="refreshSnapshot(true)">
-                  {{ ai.snapBusy ? '提取中…' : ch.stateSnapshot ? '↻ 更新快照' : '✦ 提取快照' }}
-                </button>
-                <button v-if="ch.stateSnapshot" class="btn btn-sm" @click="ai.snapExpanded = !ai.snapExpanded">
-                  {{ ai.snapExpanded ? '收起' : '查看' }}
-                </button>
-              </div>
-            </div>
-            <div v-if="ai.snapExpanded && ch.stateSnapshot" class="ai-snap-grid">
-              <div v-if="ch.stateSnapshot.time"><b>结束时间：</b>{{ ch.stateSnapshot.time }}</div>
-              <div v-if="ch.stateSnapshot.location"><b>结束地点：</b>{{ ch.stateSnapshot.location }}</div>
-              <div v-if="ch.stateSnapshot.cashOnHand"><b>手头银钱：</b>{{ ch.stateSnapshot.cashOnHand }}</div>
-              <div v-if="ch.stateSnapshot.summaryDelta" class="full"><b>局面变化：</b>{{ ch.stateSnapshot.summaryDelta }}</div>
-              <div v-if="ch.stateSnapshot.debts && ch.stateSnapshot.debts.length" class="full"><b>债务期限：</b>{{ ch.stateSnapshot.debts.join('；') }}</div>
-              <div v-if="ch.stateSnapshot.keyItems && ch.stateSnapshot.keyItems.length" class="full"><b>关键物件：</b>{{ ch.stateSnapshot.keyItems.join('；') }}</div>
-              <div v-if="ch.stateSnapshot.openCommitments && ch.stateSnapshot.openCommitments.length" class="full"><b>未结约定：</b>{{ ch.stateSnapshot.openCommitments.join('；') }}</div>
-            </div>
-          </div>
 
           <div class="ai-result-actions">
-            <button class="btn btn-neon" :disabled="ai.loading || ai.planLoading || ai.reviewBusy || ai.crossAuditBusy" @click="runAi(false)">
-              <template v-if="ai.planLoading">等待脚本生成…</template>
-              <template v-else-if="ai.loading">{{ ai.task === 'rehearse' ? '对手戏排演中…' : '精写与双维门禁中…' }}</template>
-              <template v-else-if="ai.result && ai.task === 'rehearse'">↻ 重新排演</template>
-              <template v-else-if="ai.result">重新生成</template>
-              <template v-else-if="ai.task === 'fromSummary'">✦ 按脚本写整章（约 {{ ai.targetWords }} 字）</template>
-              <template v-else-if="ai.task === 'rehearse'">🎭 开演活人对手戏（600—950 字）</template>
-              <template v-else-if="ai.task === 'dramatize'">🔥 脱AI腔 + 注入活气重塑本章</template>
-              <template v-else-if="ai.task === 'continue'">✦ 按脚本续写（约 {{ ai.targetWords }} 字）</template>
-              <template v-else>开始生成</template>
+            <button class="btn btn-neon" :disabled="ai.loading || ai.planLoading || ai.reviewBusy" @click="runAi(false)">
+              <template v-if="ai.loading">{{ ai.stageText || '生成中…' }}</template>
+              <template v-else-if="ai.result">↻ 重新生成</template>
+              <template v-else-if="ai.task === 'fromSummary'">✦ 一键生成全文（约 {{ ai.targetWords }} 字）</template>
+              <template v-else-if="ai.task === 'dramatize'">🔥 一键去AI精修本章</template>
+              <template v-else>✦ 一键续写（约 {{ ai.targetWords }} 字）</template>
             </button>
-            <button
-              v-if="ai.task === 'rehearse' && ai.result"
-              class="btn btn-ai"
-              :disabled="ai.loading"
-              title="按上方补充要求（导演微调）继续打磨这场排演"
-              @click="runAi(true)"
-            >
-              🎬 按导演要求再排一轮
-            </button>
-            <button
-              v-if="ai.task === 'rehearse' && ai.result"
-              class="btn btn-neon"
-              :disabled="ai.loading"
-              title="把这场排演作为核心火花锚点，自动融进完整 2800 字章节"
-              @click="writeWithRehearsal"
-            >
-              ✦ 带着这场排演写整章
-            </button>
-            <button class="btn btn-ai" :disabled="ai.loading || ai.reviewBusy || ai.crossAuditBusy || !(ai.result || (ch.content || '').trim())" @click="runBodyReview(false)">
-              {{ ai.reviewBusy ? '审校中…' : '🛡 独立审稿门禁' }}
-            </button>
-            <button
-              class="btn"
-              :disabled="ai.loading || ai.reviewBusy || ai.crossAuditBusy || !(ai.result || (ch.content || '').trim())"
-              title="对照全书时序实体账本 + BM25 跨章原文召回 + 伏笔台，专抓物品瞬移、认知穿帮、银钱/伤势前后矛盾"
-              @click="runCrossAudit"
-            >
-              {{ ai.crossAuditBusy ? '跨章互审中…' : '🔍 跨章事实互审' }}
+            <button class="btn btn-ai" :disabled="ai.loading || ai.reviewBusy || !(ai.result || (ch.content || '').trim())" @click="runBodyReview(false)">
+              {{ ai.reviewBusy ? '审稿中…' : '🛡 独立审稿' }}
             </button>
             <button v-if="ai.review && !ai.review.passed && !ai.review.repaired" class="btn btn-undo" :disabled="ai.loading || ai.reviewBusy" @click="runBodyReview(true)">
               {{ ai.reviewBusy ? '修稿中…' : '✦ 按报告自动修稿' }}
@@ -2068,7 +2144,7 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
 
           <div v-if="ai.loading" class="ai-loading">
             <div class="loader"></div>
-            <span>DeepSeek 正在按戏剧脚本写作并执行活人感 / 趣味度 / 逻辑三轨门禁…</span>
+            <span>{{ ai.stageText || 'DeepSeek 正在按本书风格写作并执行门禁审校…' }}</span>
           </div>
           <div v-if="ai.error" class="ai-error">⚠ {{ ai.error }}</div>
           <template v-if="ai.result">

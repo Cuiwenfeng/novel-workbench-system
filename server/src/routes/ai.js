@@ -21,6 +21,7 @@ import {
   clipHeadTail,
 } from '../services/qualityGate.js';
 import { asyncH, HttpError, countWords, dateStr } from '../utils.js';
+import { buildSystemBase, buildPlanCoolPoints, getProjectStyle, setProjectStyleCache, getProjectStyleCache } from '../services/styleGuide.js';
 
 /* ================================================================
  * 公共 AI 接口（挂在 /api/ai）
@@ -69,65 +70,16 @@ export const aiProjectRouter = Router({ mergeParams: true });
 
 const AI_TASKS = ['continue', 'fromSummary', 'polish', 'dramatize', 'check', 'free'];
 
-const STYLE_DNA = [
-  '【全书文风灵魂（v8.0 番茄爆款工业海商 × 多元强爽点 × 冷幽默群像 × 晚明烟火）】',
-  '· 骨（写实硬核 × 工业攀爬）：晚明制度、赋役、货币平砝、海商行规与势力博弈经得起细推；人物各怀鬼胎、绝不降智凑戏。凡涉及《晚明》式渐进科技与工坊（云间雪盐、松江烧刀子、精钢短弩、颗粒黑火药、防水艌灰、玻璃香皂、焦炭炼铁、红夷火炮与战船等），必须写清匠人、本钱、试错与供应链。',
-  '· 爽（六大非算账爽点轮换 · 严禁憋屈与连靠算账翻盘）：绝不连续两章靠“掏账本/算数字/递黑账”破局，也绝不允许把主角写回无助受气的穷酸秀才！必须按剧情交替打出六张王牌：①⚙️工艺造物降维（精盐/烈酒/暗弩/火药罐/船械工坊立竿见影赚暴利、炸敌船、卡脖子）；②⚖️律法规则拍死（借《大明律》、功名特权、公盘验银与股契死穴反手拿捏恶吏恶商）；③🎯信息差做局借刀（假巡按截银、长崎放风做空、潮汐借刀让对手自己踩坑）；④🔥血性护短当场立威（高猛/石二/丁大/韩四辽东亲卫＋赵虎不再当沙包，敢欺头上当场踹飞拔刀、跳帮斩首）；⑤🌊绝境实操救场（夜测水尺、雾海破倭、风浪暗礁凭硬本事定乾坤）；⑥💰筹码反客为主（握住刚需与兵财命门坐地起价、分利收心）。每章正文至少 3000 汉字，每章必有 1 处即时小爽点或实利落袋，每 2—3 章必有 1 次痛快打脸或格局跃升！',
-  '· 魂（活人博弈与冷幽默反差）：配角和对手都有自己的贪心、油滑、怯懦或算盘，绝不当工具人捧哏；用市井损话、护短反差与利益错位制造天然趣味，禁止低俗玩梗。',
-  '· 肉（烟火气与土味质感）：吃食、粗茶、海腥、火药硫磺、油灯、器物触感与接地气的晚明市井比方落到实处，严禁酸腐 AI 烂喻（如“像绷紧的弓弦”“像无形利剑”“仿佛整个世界”）。',
-  '· 主角定位（崔源 · v8.0 班底在手）：前世金融并购巨子，心硬手稳、外冷内护短，并非清账圣人（明账合规、暗账自肥，底线是不坑替自己卖命的弟兄）。他早已不是单打独斗的穷秀才，身边有松江源记暗庄（钱默/沈云姝/陆问舟）、四名披甲佩刀辽东亲卫（高猛/石二/丁大/韩四）与兵仗总匠师（鲁三），有兵有匠有硬货，能打能赚能控盘！精于算计藏在布局与拿捏人心里，绝不每章打卡式复读“算账/黑账簿/算盘/这笔账”。',
-].join('\n');
+// 写作风格由 services/styleGuide.js 按 projectId 隔离加载（每本书独立一套，互不串味）
+aiProjectRouter.use(
+  asyncH(async (req, res, next) => {
+    const style = await getProjectStyle(req.project._id, req.project);
+    setProjectStyleCache(req.project._id, style);
+    next();
+  })
+);
 
-const GOOD_VS_BAD_DEMOS = [
-  '【❌ AI腔死水 vs ✅ 活人好戏（吃透手感，绝不照抄句子）】',
-  '1. 开篇入戏：',
-  '   ❌ 天刚蒙蒙亮，海风带着潮气钻进骨头缝里，让人心头沉甸甸的。',
-  '   ✅ 辰时刚过，一筐咸鱼干“咚”地墩在木板上，卤水溅湿半截裤脚。掌勺的斜眼嗤了一声：“昨儿短的那半斤油，管事可催着补数呢。”',
-  '2. 活人对白（消灭捧哏问答）：',
-  '   ❌ “先生，您在算什么？”“一笔大账。”“多大？”“三百两。”“那怎么办？”“把数变成刀。”',
-  '   ✅ 汉子蹲在门坎边啃冷饼，含糊问：“天天拿炭条涂破纸，能涂出二两烧刀子？”对面连眼皮都没抬，指节敲了下木箱：“涂不出烧刀子，能涂出管事少发你那半斗米。”汉子嚼饼的嘴一下停了，脖子伸过半尺：“你小子说真格的？”',
-  '3. 叙事与收尾（消灭碎片回车、自问自答与文艺金句）：',
-  '   ❌ 三百两。他看了很久。哪去了？往上送。刀，算是有了鞘。可这路，才刚刚开始。',
-  '   ✅ 他把炭灰往靴底一蹭，刚要把纸折进袖里，院门突然被一脚踹开——门外压着嗓子的急喊贴着门板炸开：“别画了！礁滩外头钻出两条没挂旗的快船！”',
-].join('\n');
-
-function systemBase(project) {
-  return [
-    `你是长篇历史穿越争霸小说《${project.title}》的白金主笔与考据总编。` +
-      (project.volume ? `当前卷：${project.volume}。` : '') +
-      (project.era ? `时代背景：${project.era}。` : ''),
-    STYLE_DNA,
-    '',
-    GOOD_VS_BAD_DEMOS,
-    '',
-    '【事实与逻辑三条红线】',
-    '1. 严格以写作包里的细纲、上一章快照/结尾、人物卡、设定与伏笔为准：不乱造重要新人物，不让未到登场章次/离场/死亡人物提前现身，不越过下一章边界，不提前揭晓未到回收点的伏笔。',
-    '2. **数字与算账口径**：仅当本章细纲明确安排了对账/查假账/交易谈判戏时，写出具体可验算的细目与物价参照；非算账场景不要硬塞数字或强行拉账；细纲未给精确数字时宁用模糊表述，绝不瞎编。',
-    '3. **时代、平台合规与文本纯净**：对话与叙述禁用现代商业/互联网词（集团/股权/CEO/现金流/KPI/抓手/闭环/割韭菜等，改用字号/股分/财副/头寸/考成；“东印度公司”等史实专名除外）；避开敏感直白字眼（不写“造反”，写“海疆自立/实业兴海/乱世护民”）；正文严禁混入 Markdown 符号（** / ### / ---）或英文漏词。',
-    '',
-    '【全书称呼铁律（P0 死线；前 200 章已全书修订，严禁回退旧称）】',
-    '1. 主角崔源（1605 生，字溯之，第 39 章满 18 岁赐字，第 64 章拜平户总司计）：严禁口语自称表字「溯之 / 我崔溯之 / 我是崔溯之」，自称只用「我 / 崔某 / 在下 / 崔源」；严禁自称「松江崔……」，旁白与对白一律用「崔源」，仅正式书帖、契约落款及全港传闻可署「松江崔溯之」。第 1—38 章严禁出现「溯之」。',
-    '2. 内部称呼：第 9 章起下属、亲卫、账房、匠人统一称「东家」；苏婉卿统一称「东家」（禁「溯之 / 苏娘子」）；卸任平户总司计、离开平户（第 125 章）后不再称「崔司计」。何守真、李素商私下可唤「溯之」，但何守真严禁自称「老夫子」（自称只用「老夫 / 老朽」），众人对他统一「何先生 / 何老先生」。',
-    '3. 军中与匠人：彻底禁用「班长 / 亲兵小队长 / 荷兰百总」，改「高把总 / 高把头 / 亲兵小旗 / 亲兵头目 / 荷兰队官」；高猛手下称「高把头」，崔源军政称「高猛 / 高把头」、私下「高大哥」（禁「高猛大哥 / 老高大哥」）；赵虎是陕西澄城流民，绝非辽东人；鲁三全书称「鲁师傅」（禁「鲁老哥」）；林砚秋第 179 章结尾已擢升水师统领，此后称「林统领」（禁「林副统领」）。',
-    '4. 女性与班底：林巧儿（寡妇，阿鲛之母）统一「林大嫂 / 巧儿姐 / 林大夫」（禁「林姑娘 / 巧姐 / 林巧儿大嫂」）；钱默称「默哥 / 钱总管」（禁「钱先生 / 钱默哥」）；孙老七自称「老汉 / 小老儿」，他人称「孙老 / 孙老七 / 孙账房」；阿鲛称阿四「阿四哥哥」（禁「阿四叔叔」）；老马旁白一律用「老马」。',
-    '5. 海商、历史人物与洋人：崔源称李旦「老爷子 / 甲必丹老爷子」（不叫「东家」），对李旦严禁皇室僭越词「龙体 / 太医 / 御案 / 圣裁 / 见驾」（改「贵体 / 名医 / 紫檀大案 / 裁断 / 拜见老爷子」）；李素商（1610 生，比崔源小 5 岁）禁「素商姐姐」；李三叔公禁与「三太公」混用且禁叫李旦「大哥」；郑芝龙字飞黄、号一官（禁「字一官 / 郑一官兄」）；崔源称纳茨统一「纳茨阁下 / 纳茨长官」（禁「长官大人 / 大班」），黄阿贵是商馆通事，松屋与陈家称「东家 / 掌柜」（禁「老板」）。',
-    '',
-    '【史实、地理、气候与文本硬禁区（P0）】',
-    '1. 气候铁律：澎湖（北纬 23.5°）与台南赤崁（北纬 23°）冬季无积雪、冻土、冰碴、飞霜、漫天飞雪，只写海风冷雨、湿泥、冰凉露水、咸白盐霜。',
-    '2. 地理与纪年铁律：热兰遮城在赤崁西南 / 南岸，隔七里台江，往来必乘船；大员深水主航道在热兰遮城脚下，鹿耳门在北线尾以北、水浅礁多；澎湖与郑芝龙官军在西海，东洋长崎在东北。1641 年前荷兰商馆在平户（不在长崎）；1622 年四月尚无「热兰遮城」；1627 年马六甲仍属葡萄牙；巴达维亚 1619 年始建；1625 年四月台湾长官是宋克、九月后才是德维特，1627 年六月纳茨方到任。',
-    '3. 器物禁区：明末无六分仪、游标卡尺 / 游标木规、黄铜怀表刻度、煤油灯、飞剪快船、牛皮纸、现代眼镜镜脚（叆叇用夹鼻或丝绳）、《天工开物》（1637 才刻）、京都大丸屋（1717）、三井家（1673）、锡兰红茶、兰姆酒、咖啡豆；「一号铳」自第 45 章起即早代燧发火铳、雨夜可发，严禁再写成火绳铳；1620 年代 VOC 挂橙白蓝王子旗。',
-    '4. 符号与现代词黑名单：正文统一中文「“”‘’」，禁「「」『』」；禁用百分之、成本、利润、分红、方案、会议、工业、军工、轻工、基建、水泥灰、产线、现金牛、支票、经纪佣金、防火墙、经商执照、做空、崩盘、挤兑、套现、兜底、死线、动能、三观、破防、大冤种、夹心饼干、核爆、底裤、裤衩、截胡、东亚等现代词，古人对话尤须古雅。',
-    '5. 跨卷交界锁定：Ch40→41 刘疤脸当晚下毒且不知鞋底藏账；Ch79 压住不剧透 Ch81 完整算账；Ch120 阿四带十六名水手（对应十七忠魂）；Ch156 不提前喊纳茨、Ch157 才九声礼炮；Ch158—160 纳茨五日死限；Ch179 林砚秋转正；Ch189 / 192 近三年前登岸赤崁且绝非「三百两本钱」；Ch200 收尾金句「南岸洋人绑了架，西海海王穿了官衣」。',
-    '',
-    '【六大 AI 腔死穴（务必避开）】',
-    '1. **禁碎片回车装酷体**：不要动辄 4—15 字单独换行成段装深沉；同一动作与因果合成 45—95 字的自然段，仅在急促转折或脆快对白时用短段。',
-    '2. **禁旁白自问自答与 PPT 清单**：叙述里少打问号替读者分析局势，不用“第一笔…第二笔…”或“——要点”式汇报；把信息拆进冲突、翻检、争执和试探里。',
-    '3. **禁捧哏问答与无动作台词**：对白要直接接茬、带私心与潜台词，夹带神态、手头物件或环境声响，不连写干巴巴的“多大？”“三百两。”“怎么办？”。',
-    '4. **禁套话与微操复读**：禁用“空气仿佛凝固/嘴角勾起/深吸一口气/眼神一凛/眸色一沉/不由自主/陷入沉思/难以言喻/意味深长”等 AI 套话，少用“看了很久/停了停/冷笑了一声/拍灰/归位算盘”填充动作；破折号全章 ≤3 处，“不是…而是…” ≤1 处。',
-    '5. **禁天气日历开头 & 叹气金句结尾**：开篇前三句直接丢出声响、动作冲突、反常物件或带刺的话；事件演完即收，章末停在具体动作、突发异变、露馅危机或带刺短话上——严禁文艺总结金句、吹灯睡觉，严禁在收束后再补无谓的叹气、感慨、决心或心理独白。',
-    '6. **禁通篇算账腔与打卡清点家底**：人物说话要像活人，不要满篇“算账/还账/这笔账/折银几钱”；主角随身银钱、当票、账簿不必每章拉清单报一遍，只在剧情真正用钱或亮物时自然带出。',
-  ].join('\n');
-}
+const systemBase = (project) => buildSystemBase(project);
 
 /* ================================================================
  * 章节写作思路生成（打开 AI 助手自动触发，依据总纲 + 本章简介 + 全库资料）
@@ -187,7 +139,8 @@ aiProjectRouter.post(
       .join('\n\n');
 
     const existingBody = String(chDoc.content || '').trim();
-    const planTarget = Math.min(4800, Math.max(3000, Number(body.targetWords) || 3200));
+    const st = getProjectStyleCache(p._id);
+    const planTarget = Math.min(4800, Math.max(st.chapterWords, Number(body.targetWords) || st.targetWords));
     const taskBlock =
       `【任务：制定本章「高能戏剧分镜脚本」】\n` +
       `当前章节：${chDoc.title}（第 ${chIdx + 1} / ${chapters.length} 章，当前已写 ${countWords(existingBody)} 字）\n` +
@@ -196,10 +149,10 @@ aiProjectRouter.post(
         ? `\n本章已有草稿节选（头尾取样；指出草稿哪里平淡/AI味重、思路怎么改活，不要照抄草稿）：\n<<<已有草稿>>>\n${clipHeadTail(existingBody, 1400, 0.4)}\n<<<结束>>>\n`
         : '') +
       (extra ? `\n作者特别要求（必须体现进脚本）：\n${extra}\n` : '') +
-      `\n请严格依据「章节写作包」里的细纲、上章结尾、出场人物卡与相关设定，输出一份可直接照着写出约 ${planTarget} 字（至少 3000 字，目标 ${Math.max(3000, planTarget - 150)}—${planTarget + 350} 字）正文的【戏剧分镜脚本】（700—950 字，纯文本；不增添细纲与写作包里没有的关键新人物或新设定）：\n` +
-      `一、核心爽点类型与情绪线（2 句定调）：明确本章主打的 **1—2 种非算账爽点**（⚙️工艺造物 / ⚖️律法拍死 / 🎯做局借刀 / 🔥护短立威 / 🌊险境救场 / 💰筹码反拿捏；严禁与上一章撞套路、严禁只憋屈不兑付！），写明本章让读者立刻爽到或拿到什么实利。\n` +
-      `二、开篇第一拍：第一段从什么具体声响、动作冲突、反常物件或带刺的话切入。\n` +
-      `三、硬事实锁死（3—4 条）：①时间/地点/倒计时；②关键人物当前状态与“谁知道什么”；③如涉及交易、工坊耗料或对账，照抄写作包已有数字并核平加减（无则从简，不硬凑数字）。\n` +
+      `\n请严格依据「章节写作包」里的细纲、上章结尾、出场人物卡与相关设定，输出一份可直接照着写出约 ${planTarget} 字（至少 ${st.chapterWords} 字，目标 ${Math.max(st.chapterWords, planTarget - 150)}—${planTarget + 350} 字）正文的【戏剧分镜脚本】（700—950 字，纯文本；不增添细纲与写作包里没有的关键新人物或新设定）：\n` +
+      `${buildPlanCoolPoints(st)}。\n` +
+      `二、开篇第一拍：第一段从什么人物动作、反常物件、局势推进或带刺对白自然切入（严禁用“咚！”“啪！”“砰！”“咣当！”“哗啦！”等拟声词/声音开头，也严禁每章机械报“几月几日”）。\n` +
+      `三、硬事实锁死（3—4 条）：①大时间段与季节/地点（不必每章硬写几月几日，保证季节连贯不突跳冬夏即可，仅契约到期或历史大节点才点具体日期）；②关键人物当前状态与“谁知道什么”；③如涉及交易、工坊耗料或对账，照抄写作包已有数字并核平加减（无则从简，不硬凑数字）。\n` +
       `四、两幕核心大戏调度：\n` +
       `  【上幕｜入戏起势与摩擦拉扯（占全章前半）】地点·时间：\n` +
       `    · 主角目标 vs 对手/配角的真实私心与阻挠手段：\n` +
@@ -266,7 +219,7 @@ aiProjectRouter.post(
     const useFull = body.withLibrary === true || body.fullContext === true || !['fromSummary', 'continue', 'polish', 'dramatize'].includes(task);
     if (body.withLibrary === true) mods.library = true;
     const rehearsalScript = String(body.rehearsalScript || '').trim().slice(0, 3200);
-    const stylePresetObj = getStylePreset(body.stylePreset);
+    const stylePresetObj = getStylePreset(body.stylePreset, getProjectStyleCache(p._id));
     const extraQuery = [
       String(body.instruction || '').trim(),
       String(body.writingPlan !== undefined ? body.writingPlan : (ch && ch.writingPlan) || '').trim(),
@@ -288,8 +241,9 @@ aiProjectRouter.post(
     const selection = String(body.selection || '');
     const instruction = String(body.instruction || '').trim();
     const writingPlan = String(body.writingPlan !== undefined ? body.writingPlan : (ch && ch.writingPlan) || '').trim();
-    const defaultWords = task === 'fromSummary' ? 3200 : 1200;
-    const targetWords = Math.min(6000, Math.max(task === 'fromSummary' ? 3000 : 200, Number(body.targetWords) || defaultWords));
+    const st = getProjectStyleCache(p._id);
+    const defaultWords = task === 'fromSummary' ? st.targetWords : 1200;
+    const targetWords = Math.min(6000, Math.max(task === 'fromSummary' ? st.chapterWords : 200, Number(body.targetWords) || defaultWords));
     // 写作节奏模式：twoPart（推荐，两幕连贯大戏）/ singlePass（一气呵成单遍）/ scenes（精细4场）
     const writeMode =
       body.singlePass === true || body.writeMode === 'singlePass'
@@ -330,7 +284,7 @@ aiProjectRouter.post(
       maxTokens = Math.min(8192, Math.max(2600, Math.round(targetWords * 2.2)));
     } else if (task === 'fromSummary') {
       const hasDraft = !!content.trim();
-      const minWords = Math.max(3000, targetWords - 150);
+      const minWords = Math.max(st.chapterWords, targetWords - 150);
       const maxWords = targetWords + 350;
       const draftBlock = hasDraft
         ? `\n本章当前已有正文草稿（共 ${countWords(content)} 字，保留其中合理桥段与硬事实，在此基础上脱去 AI 腔、强化博弈与现场感，扩写完善成完整一章；长稿按头尾节选，章末内容必须保留）：\n<<<已有草稿开始>>>\n${clipHeadTail(content, 12000, 0.35)}\n<<<已有草稿结束>>>\n`
@@ -420,7 +374,7 @@ aiProjectRouter.post(
     // 通用收尾：代码硬校验 + 一次低温度审稿门禁 + 必要时最多一轮外科修稿（避免连续两轮整章重写把文气磨平）
     async function finalizeWithGate(rawText, usageAcc) {
       let text = String(rawText || '').trim();
-      const lintBefore = runDeterministicLint(text, { era: p.era });
+      const lintBefore = runDeterministicLint(text, { era: p.era, style: getProjectStyleCache(p._id) });
       let aiFlavor = text ? detectAiFlavor(text, styleProfile) : null;
       let engagement = text ? detectEngagement(text) : null;
       let repaired = false;
@@ -516,7 +470,7 @@ aiProjectRouter.post(
             : `\n（本章尚未落笔，从第一句直接开写。）\n`) +
           `\n【本段写作要点（目标 ${lo}—${hi} 字）】\n` +
           (isFirst
-            ? `1. **前三句直接入戏**：从具体声响、动作冲突、反常物件或带刺的话切入。\n`
+            ? `1. **前三句自然入戏**：从人物动作、反常物件、局势推进或带刺对白切入（严禁用“咚！”“啪！”“砰！”“咣当！”“哗啦！”等拟声词/声音开头，也不要每章机械报“几月几日”，保证大时间与季节连贯即可）。\n`
             : `1. **无缝衔接、陡然加压**：紧接上段交接卡的物理位置、物件与最后一句往下推，严禁重写开场或重复已禁止的动作。\n`) +
           `2. **演透本幕博弈**：遵循系统文风策略与避坑规则，写活人物私心、现场感与有来有回的拉扯；硬事实（时间/地点/金额/已知信息）严格对齐细纲、交接卡与写作包。\n` +
           (isLast
@@ -558,7 +512,7 @@ aiProjectRouter.post(
       const gated = oneScene
         ? {
             content: joined,
-            lint: runDeterministicLint(joined, { era: p.era }),
+            lint: runDeterministicLint(joined, { era: p.era, style: getProjectStyleCache(p._id) }),
             review: null,
             repaired: false,
             aiFlavor: joined ? detectAiFlavor(joined, styleProfile) : null,
@@ -654,7 +608,7 @@ aiProjectRouter.post(
     const conflictSeed = String(body.conflictSeed || '').trim().slice(0, 400);
     const directorNote = String(body.directorNote || '').trim().slice(0, 400);
     const prevScript = String(body.prevScript || '').trim().slice(0, 3200);
-    const stylePresetObj = getStylePreset(body.stylePreset);
+    const stylePresetObj = getStylePreset(body.stylePreset, getProjectStyleCache(p._id));
 
     const extra = [opponent, conflictSeed, directorNote].filter(Boolean).join('\n');
     const pack = buildChapterPack(p.toJSON(), data, { chapterId, extraText: extra });
@@ -1590,7 +1544,9 @@ aiProjectRouter.post(
 
     const existingTl = await Timeline.find({ projectId: p._id, chapterId: ch.id, source: { $in: ['正文', '摘要'] } });
     const tlSynced = existingTl.length > 0 && existingTl.every((t) => t.sourceHash === hash);
-    if (tlSynced && body.force !== true) {
+    const hasSnap = !!(ch.stateSnapshot && typeof ch.stateSnapshot === 'object');
+    const hasSum = !!String(ch.summary || '').trim();
+    if (tlSynced && hasSnap && hasSum && body.force !== true) {
       return res.json({
         ok: true,
         skipped: true,
