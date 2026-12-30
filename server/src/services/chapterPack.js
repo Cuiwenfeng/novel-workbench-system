@@ -307,16 +307,17 @@ function buildGlobalSections(G) {
   const hayGrams = bigrams(hay + ' ' + castHay);
   const CORE_SETTING = /货币|物价|数据核对|行话|市井|技术攀爬/;
   const SETTING_TOPICS = [
-    { re: /银子|银两|纹银|碎银|铜钱|成色|折色|丁银|兑换|银锭|一两|十两/, kw: /银子成色|货币体系|白银的流向/, boost: 2.4 },
-    { re: /物价|行情|工钱|月银|米价|售价|折价|算账|对账|账目|报价|本钱|利钱/, kw: /数据核对表/, boost: 2.2 },
+    { re: /银子|银两|纹银|碎银|铜钱|贯|缗|绢帛|飞钱|成色|折色|丁银|兑换|银锭|军饷|发饷|均平/, kw: /银子成色|货币体系|白银的流向|货币|军饷|均平/, boost: 2.4 },
+    { re: /物价|行情|工钱|月银|米价|售价|折价|算账|对账|账目|报价|本钱|利钱|粮价|盘库/, kw: /数据核对表|物价|粮草|后勤/, boost: 2.2 },
     { re: /长崎|平户|日本|荷兰|红毛|佛郎机|葡萄牙|澳门|澎湖|东番|赤崁|南洋|幕府|商馆|东印度/, kw: /海外势力版图/, boost: 2.2 },
+    { re: /藩镇|节度使|长安|洛阳|广州|岭南|市舶|义军|草军|盐帮|坞堡|豪强|州县|招讨/, kw: /藩镇|唐末|地理|军制|市舶|盐帮|长安/, boost: 2.2 },
     { re: /帆|季风|航程|水手|舵|锚|船帮|海船|福船|夹板船|船板|舢板|潮汐/, kw: /航海、季风与船/, boost: 2.0 },
     { re: /行话|牙人|牙行|通事|分润|分红|股|字号/, kw: /行话|字号/, boost: 1.6 },
-    { re: /精糖|精盐|白糖|玻璃|香皂|焦炭|高炉|炼铁|燧发|火炮|火器|火药|硝|硫磺|蒸汽|工坊|兵工|船坞|造[船炮]|铁匠|膛床/, kw: /技术攀爬/, boost: 2.4 },
-    { re: /借|债|利息|月息|典当|当票|本息/, kw: /借贷/, boost: 1.6 },
-    { re: /衙门|县衙|税|徭役|功名|生员|典史|书办|官吏|律法|大明律/, kw: /一条鞭法|四民|天启|天下/, boost: 1.3 },
+    { re: /精糖|精盐|白糖|玻璃|香皂|焦炭|高炉|炼铁|燧发|火炮|火器|火药|硝|硫磺|蒸汽|水泥|三合土|医棚|工坊|兵工|船坞|造[船炮]|铁匠|膛床/, kw: /技术攀爬|工艺|军工|医棚|水泥/, boost: 2.4 },
+    { re: /借|债|利息|月息|典当|当票|本息|借券|均平债/, kw: /借贷|债/, boost: 1.6 },
+    { re: /衙门|县衙|税|徭役|功名|生员|典史|书办|官吏|律法|大明律|唐律|军法/, kw: /一条鞭法|四民|律法|官制|制度/, boost: 1.3 },
     { re: /丧|出殡|棺材|暂厝|做七|灵位|守孝/, kw: /丧葬/, boost: 1.2 },
-    { re: /市井|酒楼|酒肆|茶|米|吃|穿|街|集市/, kw: /市井生活/, boost: 0.9 },
+    { re: /市井|酒楼|酒肆|茶|米|吃|穿|街|集市|火头军/, kw: /市井生活|饮食|军营/, boost: 0.9 },
   ];
   const scored = settings
     .map((st) => {
@@ -401,25 +402,38 @@ function buildGlobalSections(G) {
     addSec('foreshadow', 3, lines.join('\n'));
   }
 
-  /* 时间线锚点（动态解析公元年份及明清年号，不再写死 1621—1625） */
+  /* 时间线锚点（动态解析跨朝代年号与任意公元年份，按本书 era 兜底，不再写死晚明 1622—1625） */
   const storyPrev = timeline.filter((x) => ['正文', '摘要'].includes(x.source) && x.chapterId && prevCh && x.chapterId === prevCh.id);
   const eraYears = [];
   const cnYr = (s) => {
     const map = { 元: 1, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12, 十三: 13, 十四: 14, 十五: 15, 十六: 16, 十七: 17 };
     return map[s] || Number(s) || 0;
   };
-  for (const m of hay.matchAll(/(天启|崇祯|顺治|永历|康熙)(元|十[一二三四五六七]?|[一二三四五六七八九\d]+)年/g)) {
-    const base = { 天启: 1620, 崇祯: 1627, 顺治: 1643, 永历: 1646, 康熙: 1661 }[m[1]] || 0;
+  const ERA_BASE = {
+    咸通: 859, 乾符: 873, 广明: 879, 中和: 880, 光启: 884, 文德: 887,
+    万历: 1572, 泰昌: 1619, 天启: 1620, 崇祯: 1627, 顺治: 1643, 永历: 1646, 康熙: 1661,
+  };
+  for (const m of hay.matchAll(/(咸通|乾符|广明|中和|光启|文德|万历|泰昌|天启|崇祯|顺治|永历|康熙)(元|十[一二三四五六七]?|[一二三四五六七八九\d]+)年/g)) {
+    const base = ERA_BASE[m[1]] || 0;
     const n = cnYr(m[2]);
     if (base && n) eraYears.push(base + n);
   }
   if (/弘光/.test(hay)) eraYears.push(1645);
-  const yearHits = [...new Set([...[...hay.matchAll(/(16[2-6]\d)/g)].map((m) => Number(m[1])), ...eraYears])];
-  const refYears = yearHits.length ? yearHits : [1622, 1623, 1624, 1625];
+  const extractAdYears = (str) => [...String(str || '').matchAll(/(?:^|[^\d])([6-9]\d{2}|1\d{3})(?:[^\d]|$)/g)].map((m) => Number(m[1]));
+  const yearHits = [...new Set([...extractAdYears(hay), ...eraYears])];
+  const projEraYears = extractAdYears(project && project.era);
+  const fallbackYears = projEraYears.length ? [projEraYears[0], projEraYears[0] + 1, projEraYears[0] + 2] : [];
+  const refYears = yearHits.length ? yearHits : fallbackYears;
   const hist = timeline.filter((x) => {
     if (['正文', '摘要'].includes(x.source)) return false;
-    const txt = String(x.date || '') + String(x.title || '');
-    const yrs = [...txt.matchAll(/(16[2-6]\d)/g)].map((m) => Number(m[1]));
+    if (!refYears.length) return true;
+    const txt = String(x.date || '') + ' ' + String(x.title || '');
+    const yrs = extractAdYears(txt);
+    for (const m of txt.matchAll(/(咸通|乾符|广明|中和|光启|文德|万历|泰昌|天启|崇祯|顺治|永历|康熙)(元|十[一二三四五六七]?|[一二三四五六七八九\d]+)年/g)) {
+      const base = ERA_BASE[m[1]] || 0;
+      const n = cnYr(m[2]);
+      if (base && n) yrs.push(base + n);
+    }
     return yrs.some((y) => refYears.some((ry) => Math.abs(y - ry) <= 1));
   });
   if (storyPrev.length || hist.length) {

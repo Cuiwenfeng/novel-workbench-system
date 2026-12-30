@@ -97,10 +97,10 @@ async function deleteChapter() {
 // 通用：把一组空字段交给 DeepSeek 按 JSON 补全（每个字段 15—90 字），返回成功补全的字段数
 async function fillFields(p, sc, filled, empty) {
   const system =
-    `你是历史穿越争霸小说《${p.title || '未命名'}》的高级设定助手（风格：七月新番之严谨 × 榴弹怕水之冷幽默鲜活 × 贼道三痴之市井烟火）。` +
-    `时代：${p.era || '晚明'}。` +
-    (p.logline ? `梗概：${p.logline}` : '') +
-    '要求：内容具体、有画面、有性格反差或生活气；严禁简历式空话套话；每个字段 25—110 字；与已有字段及本书设定严格一致（崔源为现代金融并购巨子，杀伐果断、外冷内护短，绝不懦弱；允许《晚明》式渐进科技攀爬）。';
+    `你是历史小说《${p.title || '未命名'}》的高级设定助手。` +
+    (p.era ? `时代：${p.era}。` : '') +
+    (p.logline ? `本书主线梗概：${p.logline}。` : '') +
+    '要求：严格限定在本书时代与主线设定内，绝不串入其他朝代或他书人物与器物；内容具体、有画面、有性格反差或生活气；严禁简历式空话套话；每个字段 25—110 字；与已有字段及本书设定严格一致。';
   const filledTxt = filled.map(({ f, v }) => `- ${f.label}：${truncate(v, 300)}`).join('\n');
   const prompt =
     `卡片类型：${sc.title}\n` +
@@ -143,9 +143,10 @@ async function aiExpandSettingContent(p, curContent) {
   const tags = String(form.tags || '').trim();
   const source = String(form.source || '').trim();
   const system =
-    `你是长篇历史穿越争霸小说《${p.title || '未命名'}》的七月新番级世界观撰稿人。` +
-    `时代背景：${p.era || '晚明（天启年间）'}。` +
-    '要求：内容硬核、具体、算清利益链与成本，既能直接给正文提供画面和行话，也能服务于金融海商造富与《晚明》式渐进科技攀爬（精盐精糖/玻璃香皂/焦炭炼铁/早代燧发枪/卷六早代蒸汽机雏形）；杜绝空话套话与 AI 味，可带点市井烟火与冷幽默切口。';
+    `你是长篇历史小说《${p.title || '未命名'}》的世界观撰稿人。` +
+    (p.era ? `时代背景：${p.era}。` : '') +
+    (p.logline ? `本书主线：${p.logline}。` : '') +
+    '要求：严格贴合本书时代、货币制度与世界观，绝不串入其他朝代器物或他书设定；内容硬核、具体、算清利益链与成本，既能直接给正文提供画面和行话，也能服务于本书核心冲突与渐进实业/治军推进；杜绝空话套话与 AI 味，可带点市井烟火与冷幽默切口。';
   const prompt =
     `请为下面这条「世界观设定」撰写【设定内容】，硬性要求：正文不少于 500 个汉字（只多不少，务必写到 500 字以上再收尾）。\n` +
     `设定标题：${title || '（无标题，请自行拟定主题）'}\n` +
@@ -227,7 +228,7 @@ async function aiEnrichLibrary() {
   if (aiBusy.value) return;
   const title = String(form.title || '').trim();
   if (!title) {
-    store.toast('请先填「资料标题」或关键词（如：月港、隆庆开关、郑芝龙），AI 会按它检索真实史料并完善', 'err');
+    store.toast('请先填「资料标题」或关键词（如重要历史事件、制度、人物或地名），AI 会按它检索真实史料并完善', 'err');
     const el = document.getElementById('f_title');
     if (el) el.focus();
     return;

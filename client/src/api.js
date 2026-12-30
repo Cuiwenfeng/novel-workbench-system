@@ -11,6 +11,11 @@ async function request(path, options = {}) {
   try {
     res = await fetch(BASE + path, opts);
   } catch (e) {
+    if (e && e.name === 'AbortError') {
+      const err = new Error('已取消请求');
+      err.name = 'AbortError';
+      throw err;
+    }
     throw new Error('无法连接后端服务，请确认 server 已启动（端口 3001）');
   }
   const text = await res.text();
@@ -54,9 +59,9 @@ async function upload(path, formData) {
 }
 
 export const api = {
-  get: (path) => request(path),
-  post: (path, body) => request(path, { method: 'POST', body: body === undefined ? {} : body }),
-  patch: (path, body) => request(path, { method: 'PATCH', body: body || {} }),
-  del: (path) => request(path, { method: 'DELETE' }),
+  get: (path, opts) => request(path, opts),
+  post: (path, body, opts = {}) => request(path, { ...opts, method: 'POST', body: body === undefined ? {} : body }),
+  patch: (path, body, opts = {}) => request(path, { ...opts, method: 'PATCH', body: body || {} }),
+  del: (path, opts = {}) => request(path, { ...opts, method: 'DELETE' }),
   upload: (path, formData) => upload(path, formData),
 };

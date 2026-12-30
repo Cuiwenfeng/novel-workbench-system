@@ -68,12 +68,15 @@ const matchText = (...vals) => {
   return vals.some((v) => String(v || '').toLowerCase().includes(qNorm.value));
 };
 
-/* ---------------- 男女主锁死卡（从实时人物库读取，防跑偏） ---------------- */
+/* ---------------- 男女主锁死卡（从实时人物库读取，兼容任意作品） ---------------- */
 const leadChars = computed(() => {
   const list = store.characters || [];
-  const male = list.find((c) => c.name === '崔源') || list.find((c) => /主角/.test(c.role || '') || /主角/.test(c.tags || ''));
-  const female = list.find((c) => c.name === '李素商') || list.find((c) => /女主/.test(c.role || '') || /女主/.test(c.tags || ''));
-  return [male, female].filter(Boolean);
+  const female = list.find((c) => /女主/.test(c.role || '') || /女主/.test(c.tags || ''));
+  const male = list.find((c) => c !== female && (/男主|主角/.test(c.role || '') || /男主|主角/.test(c.tags || '')));
+  const out = [];
+  if (male) out.push({ ...male, _leadRole: 'male' });
+  if (female) out.push({ ...female, _leadRole: 'female' });
+  return out;
 });
 const splitTags = (s) =>
   String(s || '')
@@ -494,9 +497,9 @@ const openOther = ref({});
 
       <!-- 男女主锁死卡 + 写作进度 -->
       <div class="ov-cockpit-grid">
-        <div v-for="ch in leadChars" :key="ch.id" class="panel ov-lead-card" :class="ch.name === '崔源' ? 'lead-male' : 'lead-female'">
+        <div v-for="ch in leadChars" :key="ch.id" class="panel ov-lead-card" :class="ch._leadRole === 'male' ? 'lead-male' : 'lead-female'">
           <div class="ov-lead-head">
-            <span class="ov-lead-badge">{{ ch.name === '崔源' ? '男主 · 锁死' : '女主 · 锁死' }}</span>
+            <span class="ov-lead-badge">{{ ch._leadRole === 'male' ? '男主 · 锁死' : '女主 · 锁死' }}</span>
             <h3 class="ov-lead-name">{{ ch.name }}</h3>
             <span v-if="ch.age" class="ov-lead-age">{{ ch.age }} 岁</span>
             <router-link class="ov-lead-link" to="/characters">人物库 →</router-link>
@@ -808,7 +811,7 @@ const openOther = ref({});
         <div id="ov-history" class="ov-sec-head">
           <h2 class="sec-title">史实与科技 · 考据速查</h2>
           <span class="badge" :class="doc.ruleMode === 'tech' ? 'badge-gold' : 'badge-cyan'">
-            {{ doc.ruleMode === 'tech' ? '参考《晚明》渐进攀爬 · 助力造富与造反' : '历史考据护栏' }}
+            {{ doc.ruleMode === 'tech' ? '渐进工艺与实业护栏' : '历史考据护栏' }}
           </span>
           <div class="ov-filter-pills">
             <button v-for="ht in histTabs" :key="ht.id" class="ov-pill" :class="{ active: histTab === ht.id }" @click="histTab = ht.id">{{ ht.label }}</button>

@@ -618,23 +618,23 @@ aiProjectRouter.post(
     const system =
       `${systemBase(p)}\n\n${stylePresetObj.prompt}\n\n` +
       '## 当前模式：🎭 戏台排演（先排活人对手戏，彻底消灭捧哏 NPC 与 AI 流水账）\n' +
-      '- 你现在是顶级的晚明话本编剧兼排演导演。任务：不写大段枯燥旁白，直接把本章最核心的一场**人物正面交锋**演出来（约 600—950 字）！\n' +
+      `- 你现在是贴合本书时代（${p.era || '本书设定时代'}）与文风的顶级话本编剧兼排演导演。任务：不写大段枯燥旁白，直接把本章最核心的一场**人物正面交锋**演出来（约 600—950 字）！\n` +
       '- 铁律：① 对手/配角必须**有自己的贪心、油滑、怯懦、小算盘或靠山**，绝不顺着主角说话，绝不当问“多大/怎么办”的捧哏！\n' +
       '  ② 走完完整博弈拍子：先试探/压迫 → 对手装傻、敷衍、占便宜或反咬 → 主角亮出具体数字/物件/规则或一句冷幽默损话反将一军 → 对手神态破防或局势翻盘。\n' +
-      '  ③ 对白占 55%—70%，每句对话前后必须夹带极具体的动作、手头物件、市井声音或神态细节（算珠、茶盏、鞋底泥、眼角余光），禁止任何抽象心理词、禁止自问自答、禁止文艺金句总结！\n' +
-      '  ④ 严格遵守写作包里的硬事实、银钱数额、人物已知信息与称谓，可直接无缝融进章节正文。\n\n' +
+      '  ③ 对白占 55%—70%，每句对话前后必须夹带极具体的动作、手头物件、现场声音或神态细节（茶碗、兵器、账册、鞋底泥、眼角余光），禁止任何抽象心理词、禁止自问自答、禁止文艺金句总结！\n' +
+      '  ④ 严格遵守写作包里的硬事实、钱粮数额、人物已知信息与称谓，可直接无缝融进章节正文。\n\n' +
       `## 章节写作包（含长记忆与跨章原文召回）\n${writeCtx}`;
 
     const userPrompt = prevScript
       ? `【上一轮排演稿】\n<<<上一轮排演>>>\n${prevScript}\n<<<结束>>>\n\n` +
-        `【导演新一轮微调要求】\n${directorNote || '把对手写得再油滑/难缠一点，加一处市井冷幽默反差，让对话更带刺！'}\n\n` +
+        `【导演新一轮微调要求】\n${directorNote || '把对手写得再油滑/难缠一点，加一处贴合时代语境的冷幽默反差，让对话更带刺！'}\n\n` +
         '请按导演要求重排或续排这场对手戏（600—950 字纯小说场景段，可直接落入正文，不要剧本冒号格式、不要解释）。'
       : `章节：${ch.title}\n` +
         `本章细纲：\n${ch.outline || ch.summary || '（按上一章结尾推进）'}\n` +
         (opponent ? `指定对手/主要配角：${opponent}\n` : '（请自动从本章细纲/出场人物卡里挑出最该和主角正面摩擦的 1—2 个核心对手/配角）\n') +
         (conflictSeed ? `本场冲突引子：${conflictSeed}\n` : '') +
         (directorNote ? `导演额外要求：${directorNote}\n` : '') +
-        '\n请直接写出这场 600—950 字的高张力活人对手戏（直接用纯小说段落与引号对白，不要“崔源：”这种剧本格式，不要标题或说明）。';
+        '\n请直接写出这场 600—950 字的高张力活人对手戏（直接用纯小说段落与引号对白，不要“人名：”这种剧本冒号格式，不要标题或说明）。';
 
     const out = await chat({
       model: aiModels().write,
@@ -943,18 +943,91 @@ aiProjectRouter.post(
 
 
 /* ================================================================
- * 写作讨论与实时改稿（按章节持久化多轮对话 + 全库串联 + 一键应用修改）
+ * 写作讨论与实时改稿（按章节持久化多轮对话 + 手术刀局部补丁 + 改前后质检对比 + 一键应用）
  *   GET    /api/projects/:pid/chapters/:id/discussions         → 获取本章讨论记录
  *   DELETE /api/projects/:pid/chapters/:id/discussions         → 清空本章讨论记录
- *   PATCH  /api/projects/:pid/chapters/:id/discussions/:msgId  → 标记改稿已应用
- *   POST   /api/projects/:pid/ai/discuss                       → 发送讨论消息并获取建议/修改稿
+ *   DELETE /api/projects/:pid/chapters/:id/discussions/:msgId  → 删除单条或成对讨论记录
+ *   PATCH  /api/projects/:pid/chapters/:id/discussions/:msgId  → 标记改稿/单条补丁已应用
+ *   POST   /api/projects/:pid/ai/discuss                       → 发送讨论消息并获取建议/局部补丁/修改稿
  * ================================================================ */
+function cleanEditBlock(s) {
+  return String(s || '')
+    .trim()
+    .replace(/^```(?:markdown|md|text)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/i, '')
+    .trim();
+}
+
+function findFuzzyRange(content, target) {
+  const src = String(content || '');
+  const needle = String(target || '').trim();
+  if (!src || !needle) return null;
+  const exactIdx = src.indexOf(needle);
+  if (exactIdx >= 0) return { start: exactIdx, end: exactIdx + needle.length };
+  // 容错空白/换行差异（保留原位置映射）
+  const normChars = [];
+  const posMap = [];
+  let prevSpace = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (/\s/.test(ch)) {
+      if (!prevSpace) {
+        normChars.push(' ');
+        posMap.push(i);
+        prevSpace = true;
+      }
+    } else {
+      normChars.push(ch);
+      posMap.push(i);
+      prevSpace = false;
+    }
+  }
+  const normSrc = normChars.join('');
+  const normNeedle = needle.replace(/\s+/g, ' ').trim();
+  if (!normNeedle) return null;
+  const ni = normSrc.indexOf(normNeedle);
+  if (ni < 0) return null;
+  const start = posMap[ni];
+  const lastNormIdx = ni + normNeedle.length - 1;
+  const end = posMap[lastNormIdx] + 1;
+  return { start, end };
+}
+
 function parseDiscussOutput(raw) {
   const full = String(raw || '').trim();
+
+  // 1) 优先解析多处手术刀局部补丁块 <<<局部修改>>> ... <<<结束>>>
+  const patchBlockRe = /<<<局部修改>>>\s*([\s\S]*?)\s*<<<结束>>>/;
+  const pm = full.match(patchBlockRe);
+  if (pm) {
+    const inner = String(pm[1] || '');
+    const patches = [];
+    const itemRe = /<<<原句>>>\s*([\s\S]*?)\s*<<<改为>>>\s*([\s\S]*?)(?:<<<说明>>>\s*([\s\S]*?))?(?=<<<项结束>>>|<<<原句>>>|$)/g;
+    let im;
+    while ((im = itemRe.exec(inner)) !== null) {
+      const find = cleanEditBlock(im[1]);
+      const replace = cleanEditBlock(im[2]);
+      const reason = String(im[3] || '').replace(/<<<项结束>>>/g, '').trim();
+      if (find && replace !== undefined) {
+        patches.push({ find, replace, reason, applied: false });
+      }
+    }
+    const display = full.replace(patchBlockRe, '').replace(/\n{3,}/g, '\n\n').trim();
+    if (patches.length) {
+      return {
+        content: display || `已定位 ${patches.length} 处需要精准修改的段落，请核对对比后勾选应用：`,
+        editMode: 'patches',
+        editText: '',
+        patches,
+      };
+    }
+  }
+
+  // 2) 解析单块修改（替换选段 / 修改正文 / 追加正文 / 修改摘要）
   const re = /<<<(替换选段|修改正文|追加正文|修改摘要)>>>\s*([\s\S]*?)\s*<<<结束>>>/;
   const m = full.match(re);
   if (!m) {
-    return { content: full, editMode: '', editText: '' };
+    return { content: full, editMode: '', editText: '', patches: [] };
   }
   const tagMap = {
     替换选段: 'replace_selection',
@@ -963,11 +1036,11 @@ function parseDiscussOutput(raw) {
     修改摘要: 'summary',
   };
   const editMode = tagMap[m[1]] || 'replace_all';
-  const editText = String(m[2] || '').trim();
+  const editText = cleanEditBlock(m[2]);
   const display = full.replace(re, '').replace(/\n{3,}/g, '\n\n').trim();
   const fallbackDesc = {
-    replace_selection: '已生成选中片段的修改版本，可在下方微调后一键替换选段：',
-    replace_all: '已生成修改后的正文，可在下方微调后一键应用到正文：',
+    replace_selection: '已生成选中片段的修改版本，可查看对比或微调后一键替换选段：',
+    replace_all: '已生成修改后的正文，可先切「对比视图」核对改动再一键应用：',
     append: '已生成续写/追加内容，可在下方微调后一键追加到正文末尾：',
     summary: '已生成修改后的本章摘要，可在下方一键更新本章摘要：',
   };
@@ -975,6 +1048,63 @@ function parseDiscussOutput(raw) {
     content: display || fallbackDesc[editMode] || '已生成修改建议：',
     editMode,
     editText,
+    patches: [],
+  };
+}
+
+function buildEditDiagnostics({ curContent, selection, parsed, style, styleProfile }) {
+  if (!parsed.editMode || parsed.editMode === 'summary') return null;
+  let simulated = curContent;
+  let matchCount = 0;
+  let totalPatches = 0;
+
+  if (parsed.editMode === 'patches' && parsed.patches.length) {
+    totalPatches = parsed.patches.length;
+    for (const p of parsed.patches) {
+      const range = findFuzzyRange(simulated, p.find);
+      if (range) {
+        simulated = simulated.slice(0, range.start) + p.replace + simulated.slice(range.end);
+        matchCount++;
+      }
+    }
+  } else if (parsed.editMode === 'replace_selection' && parsed.editText) {
+    const range = findFuzzyRange(simulated, selection);
+    if (range) {
+      simulated = simulated.slice(0, range.start) + parsed.editText + simulated.slice(range.end);
+      matchCount = 1;
+    }
+    totalPatches = 1;
+  } else if (parsed.editMode === 'replace_all' && parsed.editText) {
+    simulated = parsed.editText;
+  } else if (parsed.editMode === 'append' && parsed.editText) {
+    const base = simulated.replace(/\s+$/, '');
+    simulated = (base ? base + '\n\n' : '') + parsed.editText;
+  } else {
+    return null;
+  }
+
+  const evalText = (txt) => {
+    if (!String(txt || '').trim()) {
+      return { words: 0, ai: 0, eng: 0, lintHigh: 0, lintMed: 0, hits: [] };
+    }
+    const lint = runDeterministicLint(txt, { style });
+    const af = detectAiFlavor(txt, styleProfile);
+    const eng = detectEngagement(txt);
+    return {
+      words: lint.wordCount,
+      ai: af.score,
+      eng: eng.score,
+      lintHigh: lint.highCount,
+      lintMed: lint.medCount,
+      hits: lint.hits.slice(0, 6).map((h) => h.msg),
+    };
+  };
+
+  return {
+    before: evalText(curContent),
+    after: evalText(simulated),
+    matchCount,
+    totalPatches,
   };
 }
 
@@ -998,6 +1128,36 @@ aiProjectRouter.delete(
   })
 );
 
+aiProjectRouter.delete(
+  '/chapters/:id/discussions/:msgId',
+  asyncH(async (req, res) => {
+    const doc = await Chapter.findOne({ _id: req.params.id, projectId: req.project._id }).select('discussions');
+    if (!doc) throw new HttpError(404, '章节不存在');
+    const idx = doc.discussions.findIndex((m) => String(m._id) === String(req.params.msgId));
+    if (idx < 0) throw new HttpError(404, '讨论消息不存在');
+    const pair = String(req.query.pair || '') === '1';
+    const removedIds = [];
+    if (pair) {
+      const target = doc.discussions[idx];
+      if (target.role === 'assistant' && idx > 0 && doc.discussions[idx - 1].role === 'user') {
+        removedIds.push(String(doc.discussions[idx - 1]._id), String(target._id));
+        doc.discussions.splice(idx - 1, 2);
+      } else if (target.role === 'user' && idx + 1 < doc.discussions.length && doc.discussions[idx + 1].role === 'assistant') {
+        removedIds.push(String(target._id), String(doc.discussions[idx + 1]._id));
+        doc.discussions.splice(idx, 2);
+      } else {
+        removedIds.push(String(target._id));
+        doc.discussions.splice(idx, 1);
+      }
+    } else {
+      removedIds.push(String(doc.discussions[idx]._id));
+      doc.discussions.splice(idx, 1);
+    }
+    await doc.save();
+    res.json({ ok: true, removedIds });
+  })
+);
+
 aiProjectRouter.patch(
   '/chapters/:id/discussions/:msgId',
   asyncH(async (req, res) => {
@@ -1005,7 +1165,17 @@ aiProjectRouter.patch(
     if (!doc) throw new HttpError(404, '章节不存在');
     const msg = doc.discussions.id(req.params.msgId);
     if (!msg) throw new HttpError(404, '讨论消息不存在');
-    if (req.body && req.body.applied !== undefined) msg.applied = !!req.body.applied;
+    const b = req.body || {};
+    if (b.applied !== undefined) msg.applied = !!b.applied;
+    if (Array.isArray(b.appliedPatchIndices) && Array.isArray(msg.patches)) {
+      for (const pi of b.appliedPatchIndices) {
+        if (msg.patches[pi]) msg.patches[pi].applied = true;
+      }
+      if (msg.patches.length && msg.patches.every((p) => p.applied)) {
+        msg.applied = true;
+      }
+      msg.markModified('patches');
+    }
     await doc.save();
     res.json(msg.toJSON());
   })
@@ -1018,6 +1188,7 @@ aiProjectRouter.post(
     const body = req.body || {};
     const chapterId = String(body.chapterId || '');
     const userMessage = String(body.message || '').trim();
+    const mode = ['auto', 'chat', 'edit'].includes(body.mode) ? body.mode : 'auto';
     if (!chapterId) throw new HttpError(400, '缺少 chapterId');
     if (!userMessage) throw new HttpError(400, '请输入讨论内容或修改要求');
 
@@ -1025,6 +1196,7 @@ aiProjectRouter.post(
     if (!chDoc) throw new HttpError(404, '章节不存在');
 
     const data = await loadProjectData(p._id);
+    const style = getProjectStyleCache(p._id) || (await getProjectStyle(p._id, p));
     const useFull = body.withLibrary === true;
     const mods = { ...DEFAULT_MODS, chapterBody: false, library: useFull };
     const ctx = useFull
@@ -1037,33 +1209,49 @@ aiProjectRouter.post(
       .map((m) => `### ${m.title}\n${m.content}`)
       .join('\n\n');
 
+    const modeDirective =
+      mode === 'chat'
+        ? '\n- **【本次模式：仅讨论诊断】**：作者只想先讨论、查错或对比方案。**严禁输出任何 `<<<...>>>` 改稿标记块**，直接给出犀利、具体、带原句证据的诊断与 2—3 套差异化方案即可，干练高效！'
+        : mode === 'edit'
+          ? '\n- **【本次模式：直接出改稿】**：作者明确要求落笔修改。先用 1—3 句点明核心改动，然后**必须**按下方对应标记块输出可直接一键应用到编辑器的纯小说文本！若是改几处分散问题（称呼错乱、个别段落逻辑/对白），优先用 `<<<局部修改>>>` 手术刀多处补丁，避免无谓重写好段落；若作者选中了片段，优先用 `<<<替换选段>>>`；若需重写全章才用 `<<<修改正文>>>`。'
+          : '\n- **【本次模式：智能判断】**：如果作者是在提问、查错或商量剧情，先给一针见血的诊断与 2—3 套差异化方案（不吐整章正文）；只要作者要求修改、重写、润色、精修、续写或把方案落成正文，**务必**附带下方对应标记块（分散多处问题优先用 `<<<局部修改>>>` 精准手术刀，选中片段用 `<<<替换选段>>>`，整章大改才用 `<<<修改正文>>>`）。';
+
     const discussRules =
-      '\n## 当前模式：边写边聊 · 白金主编级讨论与改稿\n' +
-      '- 你的身份不是哄人开心的客服，而是**懂七月新番严谨历史、懂榴弹怕水/贼道三痴幽默烟火、懂番茄完读率爽点**的毒舌金牌搭档！\n' +
-      '- 讨论铁律：① 绝不盲目吹捧“写得真棒/很有画面感”，有漏洞、拖沓、人物木讷或账目穿帮**直接一针见血点破**；② 主动引用上方上下文里命中的人物卡、世界观、资料库考据、伏笔或时间线作依据；③ 给构思建议时，默认抛 **2—3 套差异化方案**（简明标出各自爽点、冷幽默反差、历史合理性与对后续伏笔的影响），方便作者拍板；④ 若涉及科技攀爬，按《晚明》式渐进工艺（原料→匠人→试错→成本）帮作者算清！\n' +
-      '- **只要作者要求你修改、重写、润色、扩写、精简、续写正文或修改摘要（或明确要你把讨论方案落成正文）**，请先用 1—3 句简明说明改动要点，然后**务必**使用下方对应标记包裹**可直接落入编辑器的纯小说文本**（标记内部禁止放解释、标题、序号或 Markdown 符号）：\n' +
-      '  1. 作者引用了【选中片段】且本次仅修改该片段：\n' +
+      '\n## 当前模式：边写边聊 · 金牌主编级讨论与手术刀改稿\n' +
+      '- 你是严谨、毒舌、懂爽点与烟火气的金牌责编搭档，不是迎合夸奖的客服。\n' +
+      '- 审稿与讨论五条铁律：① 绝不盲目吹捧，凡发现**称呼/辈分/亲属称谓串线、角色视角越界（POV 上帝视角泄露）、工具人无戒备降智、钱账/人数/时间/物理常识硬伤、AI 套话或碎片回车**，直接点出原句与根因；② 严格对照上方全库人物卡、称呼铁律、年代史实禁区、伏笔与上章状态快照；③ 给构思方案时抛 2—3 套差异化打法（点清冲突张力、人物私心与对后续伏笔的影响）；④ 绝不把作者上下文里角色尚不知情的设定泄露到配角台词里；⑤ 涉及工艺/商战推进时讲究原料、人手、代价与合理节奏。' +
+      modeDirective +
+      '\n- **改稿标记格式（标记内部只能放可直接落入编辑器的纯小说文本，禁放序号、解释、标题或 Markdown 符号；每次回复最多使用一种标记块）**：\n' +
+      '  1. **手术刀多处局部修改（最推荐用于修称呼、修逻辑漏洞、改几段对白，不破坏全章其余好段落）**：\n' +
+      '<<<局部修改>>>\n<<<原句>>>\n（从当前正文原样摘取需要修改的完整句段，保证唯一可定位）\n<<<改为>>>\n（替换后的纯小说文本）\n<<<说明>>>\n（一句话点明为何改）\n<<<项结束>>>\n（可重复多组 <<<原句>>>...<<<项结束>>>）\n<<<结束>>>\n' +
+      '  2. 作者引用了【选中片段】且仅修改该片段：\n' +
       '<<<替换选段>>>\n（替换后的纯正文）\n<<<结束>>>\n' +
-      '  2. 修改/重写整章正文：\n' +
+      '  3. 需大改/重写整章正文：\n' +
       '<<<修改正文>>>\n（完整的新正文）\n<<<结束>>>\n' +
-      '  3. 接在正文末尾续写/新增段落：\n' +
+      '  4. 接在正文末尾续写/新增段落：\n' +
       '<<<追加正文>>>\n（待追加的新段落）\n<<<结束>>>\n' +
-      '  4. 修改本章摘要/细纲：\n' +
-      '<<<修改摘要>>>\n（新的本章摘要）\n<<<结束>>>\n' +
-      '- 每次回复最多使用一个上述标记块。';
+      '  5. 修改本章摘要：\n' +
+      '<<<修改摘要>>>\n（新的本章摘要）\n<<<结束>>>';
 
     const ctxLabel = useFull ? '全库资料与长期记忆（全量上下文）' : '章节精准写作包（自动联动人物/世界观/资料库考据/伏笔/时间线/记忆）';
-    // 前缀稳定：systemBase + 写作约定 + 写作包置前，讨论指令追加末尾以利前缀缓存
-    const system = `${systemBase(p)}\n\n## 写作约定（必须遵守）\n${conventions}\n\n## ${ctxLabel}（约 ${countWords(ctx)} 字）\n${ctx}\n${discussRules}`;
+    const system = `${systemBase(p)}\n\n## 写作约定（必须遵守）\n${conventions || '（以系统预设与本项目风格规则为准）'}\n\n## ${ctxLabel}（约 ${countWords(ctx)} 字）\n${ctx}\n${discussRules}`;
 
-    // 取最近 16 条历史讨论保持多轮连贯（旧消息仅带文本与改稿摘要，避免重复塞满整章正文）
+    // 取最近 16 条历史讨论保持多轮连贯
     const prevMsgs = (chDoc.discussions || []).slice(-16).map((m) => {
       let text = m.content || '';
       if (m.role === 'user' && m.selection) {
         text = `【引用选段】\n${m.selection.slice(0, 800)}\n\n${text}`;
       }
-      if (m.role === 'assistant' && m.editText) {
-        text = `${text}\n\n[上次提供的改稿内容（${countWords(m.editText)}字）]：\n${m.editText.slice(0, 2000)}`;
+      if (m.role === 'assistant') {
+        if (m.editMode === 'patches' && Array.isArray(m.patches) && m.patches.length) {
+          const brief = m.patches
+            .slice(0, 8)
+            .map((pt, i) => `${i + 1}. ${pt.reason || '局部修改'}：「${String(pt.find || '').slice(0, 40)}」→「${String(pt.replace || '').slice(0, 40)}」`)
+            .join('\n');
+          text = `${text}\n\n[上次提供的 ${m.patches.length} 处局部补丁]：\n${brief}`;
+        } else if (m.editText) {
+          text = `${text}\n\n[上次提供的改稿内容（${countWords(m.editText)}字）]：\n${m.editText.slice(0, 1800)}`;
+        }
       }
       return { role: m.role, content: text };
     });
@@ -1071,44 +1259,75 @@ aiProjectRouter.post(
     const curContent = String(chDoc.content || '');
     const clippedBody = curContent.length > 14000 ? '……（前文略）\n' + curContent.slice(-14000) : curContent;
     const selection = String(body.selection || '').trim().slice(0, 4000);
-    const diagBlock = curContent.trim()
-      ? `\n【当前正文零延迟体检（供你精准点破 AI 腔与枯燥点）】\n${formatAiFlavor(detectAiFlavor(curContent, buildStyleProfile(data.chapters, { excludeId: chapterId })))}\n${formatEngagement(detectEngagement(curContent))}\n`
-      : '';
+    const styleProfile = buildStyleProfile(data.chapters, { excludeId: chapterId });
+
+    // 上一章事实快照（帮助精准核查跨章钱账、时间、人物位置、已知信息边界）
+    const chIdx = data.chapters.findIndex((x) => x.id === chapterId);
+    const prevCh = chIdx > 0 ? data.chapters[chIdx - 1] : null;
+    let prevSnapBlock = '';
+    if (prevCh && prevCh.stateSnapshot) {
+      const s = prevCh.stateSnapshot;
+      prevSnapBlock =
+        `\n【上一章（${prevCh.title}）结束状态快照（核查时间/钱账/位置/已知信息边界必看）】\n` +
+        `- 时间/地点：${s.time || '未注'} ｜ ${s.location || '未注'}\n` +
+        (s.cashOnHand ? `- 银钱资产：${s.cashOnHand}\n` : '') +
+        (s.summaryDelta ? `- 局势变动：${s.summaryDelta}\n` : '') +
+        (Array.isArray(s.keyItems) && s.keyItems.length ? `- 关键物件：${s.keyItems.join('；')}\n` : '');
+    }
+
+    let diagBlock = '';
+    if (curContent.trim()) {
+      const lint = runDeterministicLint(curContent, { style });
+      const lintLines = lint.hits.length
+        ? lint.hits.slice(0, 10).map((h) => `  · [${h.severity}/${h.type}] ${h.msg}`).join('\n')
+        : '  · 无硬禁用词/格式硬伤命中';
+      diagBlock =
+        `\n【当前正文零延迟体检（供你精准点破硬伤、AI 腔与枯燥点）】\n` +
+        `- 硬校验：${lint.passed ? '通过' : '未通过'}（高危 ${lint.highCount} / 中危 ${lint.medCount}）\n${lintLines}\n` +
+        `${formatAiFlavor(detectAiFlavor(curContent, styleProfile))}\n` +
+        `${formatEngagement(detectEngagement(curContent))}\n`;
+    }
 
     const turnPrompt =
       `【当前章节最新状态】\n` +
       `章节：${chDoc.title}（${chDoc.status}，共 ${countWords(curContent)} 字）\n` +
       `本章细纲：${chDoc.outline || '（无）'}\n` +
       `本章摘要：${chDoc.summary || '（无）'}\n` +
+      prevSnapBlock +
       diagBlock +
       `当前正文：\n<<<当前正文开始>>>\n${clippedBody || '（本章正文目前为空）'}\n<<<当前正文结束>>>\n` +
       (selection ? `\n【作者当前选中的正文片段（${countWords(selection)} 字）】\n<<<选中片段开始>>>\n${selection}\n<<<选中片段结束>>>\n` : '') +
-      `\n【作者本次发言】\n${userMessage}`;
+      `\n【作者本次发言（模式：${mode === 'chat' ? '仅讨论' : mode === 'edit' ? '直接改稿' : '智能'}）】\n${userMessage}`;
 
     const out = await chat({
       model: aiModels().write,
       messages: [{ role: 'system', content: system }, ...prevMsgs, { role: 'user', content: turnPrompt }],
-      temperature: 0.72,
-      frequencyPenalty: 0.2,
-      presencePenalty: 0.15,
-      maxTokens: 4096,
+      temperature: mode === 'chat' ? 0.62 : 0.7,
+      frequencyPenalty: 0.18,
+      presencePenalty: 0.12,
+      maxTokens: mode === 'chat' ? 2400 : 4800,
       timeoutMs: 180000,
     });
 
     const parsed = parseDiscussOutput(out.content);
+    const diagnostics = buildEditDiagnostics({ curContent, selection, parsed, style, styleProfile });
 
     // 持久化本轮对话到章节（保留最近 60 条）
     chDoc.discussions.push({
       role: 'user',
       content: userMessage,
       selection,
+      intent: mode,
       createdAt: new Date(),
     });
     chDoc.discussions.push({
       role: 'assistant',
       content: parsed.content,
+      intent: mode,
       editMode: parsed.editMode,
       editText: parsed.editText,
+      patches: parsed.patches,
+      diagnostics,
       applied: false,
       createdAt: new Date(),
     });
@@ -1203,8 +1422,9 @@ aiProjectRouter.post(
       .join('\n');
 
     const system =
-      `你是长篇历史小说《${p.title}》的人物设定大师，擅长塑造鲜活有烟火气的群像。时代：${p.era || '晚明'}（江南／闽南／东番／南洋）。` +
-      '铁律：名字要符合晚明地域命名习惯，绝不带网文烂俗感；身份、职业、口音贴合当前场景时空；不得与已有人物重名或冲突；' +
+      `你是长篇历史小说《${p.title}》的人物设定大师，擅长塑造鲜活有烟火气的群像。时代：${p.era || '以本书设定为准'}。` +
+      (p.logline ? `本书主线：${String(p.logline).slice(0, 180)}。` : '') +
+      '铁律：名字必须严格符合本书时代与当前场景的地域命名习惯，绝不串朝代、绝不带网文烂俗感；身份、职业、口音贴合当前场景时空；不得与已有人物重名或冲突；' +
       '**拒绝写简历式木头人！** 哪怕路人也要给“一个鲜活小私心/口头禅 + 一个具体的职业标志动作/物件”；配角与主角团必须写出**有趣的人性反差**，以及为什么会和主角形成化学反应！只输出 JSON，不要解释。';
 
     const user =
@@ -1362,9 +1582,10 @@ function parseJsonLoose(raw) {
   return null;
 }
 
-/* 时间锚点：同步/提取时间线时，防止正文没写明年份的章节被错记成开篇年份（例如一律写「天启二年」）。
+/* 时间锚点：同步/提取时间线时，防止正文没写明年份的章节被错记成开篇年份（覆盖唐/宋/元/明/清常见年号与公元纪年）。
  * 汇总：本章细纲明确年号 → 上一章快照/时间线结束时间 → 最近前文明确年份 → 全书开篇时间 */
-const ERA_YEAR_RE = /(天启|崇祯|万历|泰昌|顺治|永历|弘光|康熙)\s*[元一二三四五六七八九十\d]+\s*年(?:\s*[（(]\s*1[6-7]\d{2}\s*[）)])?/;
+const ERA_YEAR_RE =
+  /(?:(?:武德|贞观|永徽|开元|天宝|至德|乾元|建中|元和|大和|开成|会昌|大中|咸通|乾符|广明|中和|光启|文德|龙纪|大顺|景福|乾宁|光化|天复|天祐|建隆|太平兴国|景祐|庆历|嘉祐|熙宁|元丰|元祐|绍圣|政和|宣和|靖康|建炎|绍兴|乾道|淳熙|嘉定|景定|祥兴|至元|至正|洪武|建文|永乐|宣德|正统|景泰|天顺|成化|弘治|正德|嘉靖|隆庆|万历|泰昌|天启|崇祯|弘光|隆武|永历|顺治|康熙|雍正|乾隆|嘉庆|道光)\s*[元一二三四五六七八九十\d]+\s*年(?:\s*[（(]\s*\d{3,4}\s*[）)])?|公元\s*\d{3,4}\s*年)/;
 function pickEraYear(text) {
   const m = String(text || '').match(ERA_YEAR_RE);
   return m ? m[0].replace(/\s+/g, '') : '';
@@ -1420,7 +1641,7 @@ async function syncOneChapter(project, ch, charNames, anchorText = '') {
     (charNames ? `主要人物名单（characters 字段优先使用这些名字）：${charNames}\n` : '') +
     (anchorText ? `时间锚点（date 必须顺着它往后推，正文没写年份就沿用锚点年号+本章月份，严禁默认写开篇年份）：${anchorText}\n` : '') +
     '请提取 1—3 条最重要的故事事件（若文本只有开场氛围没有明确事件，可只提 1 条概括）。返回 JSON 对象：\n' +
-    '{"events":[{"date":"故事内时间（顺延时间锚点；如 崇祯元年 六月；未提及具体日期也要写「锚点年号+本章出现的月份/季节」）","title":"事件标题（12—24 字）","place":"地点（可空）","characters":"涉及人物（逗号分隔，尽量用名单里的名字）","content":"一句话事件描述（30—80 字）"}]}\n' +
+    '{"events":[{"date":"故事内时间（顺延时间锚点，使用本书朝代年号与月份；未提及具体日期也要写「锚点年号+本章出现的月份/季节」）","title":"事件标题（12—24 字）","place":"地点（可空）","characters":"涉及人物（逗号分隔，尽量用名单里的名字）","content":"一句话事件描述（30—80 字）"}]}\n' +
     '要求：只写文本里真实发生或明确计划的事，不推断后续；不要重复；只输出 JSON。';
   const out = await chat({
     messages: [
@@ -1582,7 +1803,7 @@ aiProjectRouter.post(
       '只写正文里真实发生或明确交代的事，不推断后续、不编造；' +
       '新增人物只列本章首次出现、且不在「已有人物名单」里的人；' +
       '人物状态变化只列名单里确有、且本章发生了明确状态变化（如死亡、离场、身份改变）的人，name 必须与名单完全一致；' +
-      '事件 date 必须顺着时间锚点往后推，不得把年代写回开篇年份（如全书开篇天启二年，但本章已在崇祯元年，就写崇祯元年）；' +
+      '事件 date 必须顺着时间锚点往后推，严格使用本书当前朝代年号，不得把年代写回开篇年份或错用其他朝代年号；' +
       '只输出 JSON，不要解释。';
 
     const prompt =
@@ -1592,9 +1813,9 @@ aiProjectRouter.post(
       (oldSummary ? `【本章现有摘要（仅供参考，可覆盖）】\n${oldSummary}\n\n` : '') +
       `【已有人物名单（新增人物必须不在此列；状态变化必须用这里的精确名字）】\n${charList || '（空）'}\n\n` +
       '请输出一个 JSON 对象（字段如下）：\n' +
-      '{"newCharacters":[{"name":"姓名","alias":"字号/别称(可空)","role":"身份/职业","camp":"阵营/归属","status":"在场","age":"年龄(数字或空)","appearance":"外貌/标志物(1句)","personality":"性格(1句)","relations":"人物关系(1句)","firstChapter":"首次出场(如 第3章 遗物)","tags":"标签(逗号分隔)","notes":"作者备注(剧情用途,1句)"}],' +
+      '{"newCharacters":[{"name":"姓名","alias":"字号/别称(可空)","role":"身份/职业","camp":"阵营/归属","status":"在场","age":"年龄(数字或空)","appearance":"外貌/标志物(1句)","personality":"性格(1句)","relations":"人物关系(1句)","firstChapter":"首次出场(如 第3章 标题)","tags":"标签(逗号分隔)","notes":"作者备注(剧情用途,1句)"}],' +
       '"characterUpdates":[{"name":"名单里的精确名字","status":"死亡|离场|在场(发生了状态变化才填)","role":"新身份(可选,可空)","relations":"新增关系(可选,可空)","notes":"状态变化备注(可选,可空)"}],' +
-      '"events":[{"date":"故事内时间（顺延时间锚点；如 崇祯元年 六月；正文未写年份就照锚点年号+本章月份写，不留空）","title":"事件标题(12-24字)","place":"地点(可空)","characters":"涉及人物(逗号分隔)","content":"一句话事件描述(30-80字)"}],' +
+      '"events":[{"date":"故事内时间（顺延时间锚点，严格使用本书朝代年号+月份，不留空）","title":"事件标题(12-24字)","place":"地点(可空)","characters":"涉及人物(逗号分隔)","content":"一句话事件描述(30-80字)"}],' +
       '"summary":"本章摘要(150-250字,反映本章实际写成的剧情:开场场景、核心事件与转折、收束,便于 AI 据此续写下一章)",' +
       '"outlineImpact":"本章剧情对总纲/后续章节的影响提示(30-80字,如 某人已死亡后续需调整、某伏笔已部分揭示;没有可写 无)"}\n' +
       '要求：newCharacters 只列本章首次出场的新人物（若没有给空数组 []）；characterUpdates 只列有明确状态变化的（若没有给空数组 []）；events 提取 1-3 条最重要的故事事件（若只有氛围没有明确事件可只给 1 条）；summary 必须完整、能撑起续写；只输出 JSON。';
@@ -1902,7 +2123,7 @@ aiProjectRouter.post(
     const p = req.project;
     const body = req.body || {};
     const title = String(body.title || '').trim().slice(0, 60);
-    if (!title) throw new HttpError(400, '请先填「资料标题」或关键词（如：月港、隆庆开关、郑芝龙），AI 会按它检索真实史料并完善');
+    if (!title) throw new HttpError(400, '请先填「资料标题」或关键词（如重要历史事件、制度、人物或地名），AI 会按它检索真实史料并完善');
     const brief = String(body.brief || '').trim().slice(0, 1000);
     const hintCat = ENRICH_CATS.includes(body.category) ? body.category : '';
 
@@ -1919,9 +2140,11 @@ aiProjectRouter.post(
       : '（未检索到外部百科资料：请只依据公认史实撰写，无法确认的细节一律标注「（待核）」；严禁编造史籍名、卷数、页码与数据）';
     const localBlock = locals.length ? locals.map((l) => `【${l.src}】${l.snippet}`).join('\n') : '（无）';
 
+    const stEnrich = getProjectStyleCache(p._id) || (await getProjectStyle(p._id, p));
     const system =
-      `你是历史小说《${p.title}》的「七月新番级」史料考据与写作军师，负责把作者给的一条简短线索扩充成**既能核对史实、又能直接搬进正文写爽写趣**的高密度考据卡！` +
-      '铁律：只依据下方「参考资料」与公认史实；严禁编造不存在的史籍名、卷数、页码或虚假年份；参考资料之间有出入需注明；无法确认的细节写「（待核）」。同时紧扣本书方向：**金融海商起盘 + 《晚明》式渐进科技攀爬（精盐精糖/玻璃/香皂/焦炭炼铁/早代燧发枪/卷六早代蒸汽机）助力造富与后期造反**，挖掘能给主角当刀使、能制造冷幽默反差或当众清算名场面的实战切口！只输出 JSON。';
+      `你是历史小说《${p.title}》的考据与写作军师（时代：${p.era || '以本书设定为准'}；基调：${stEnrich.tone || stEnrich.genre || '历史写实'}），负责把作者给的一条简短线索扩充成**既能核对史实、又能直接搬进正文写爽写趣**的高密度考据卡！` +
+      (p.logline ? `本书主线：${String(p.logline).slice(0, 220)}。` : '') +
+      '铁律：只依据下方「参考资料」与公认史实；严格限定在本书时代与世界观内，绝不串入其他朝代的器物、制度或书目；严禁编造不存在的史籍名、卷数、页码或虚假年份；参考资料之间有出入需注明；无法确认的细节写「（待核）」。重点挖掘能给本书主角当刀使、能制造反差喜剧或当众破局名场面的实战切口！只输出 JSON。';
     const user =
       `【作者输入】\n资料标题 / 主题：${title}\n作者已写的简介 / 草稿（可能为空）：${brief || '（空）'}\n` +
       (hintCat ? `作者预选分类：${hintCat}\n` : '') +
@@ -1930,9 +2153,9 @@ aiProjectRouter.post(
       '请输出一个 JSON 对象（字段如下）：\n' +
       '{"title":"资料标题（简洁规范，24 字以内）",' +
       '"category":"分类（只能从：史实·海战、史实·人物、史实·制度、史实·金融、考据·勋贵、素材、设定、其他 中选一个）",' +
-      '"source":"来源（真实出处：《明史·XX》等公认史籍或「中文维基百科·条目名」；多个用 / 分隔；没把握就写「公认史实整理（细数待核）」绝不瞎编）",' +
+      '"source":"来源（贴合本书时代的真实史籍出处或「中文维基百科·条目名」；多个用 / 分隔；没把握就写「公认史实整理（细数待核）」绝不瞎编）",' +
       '"tags":"标签（4—7 个，逗号分隔，便于写作台自动联想检索）",' +
-      '"excerpt":"内容摘录（**500—900 字**，必须用换行分成四小段，干货密度拉满）：\\n一、【核心史实脉络】（时间/地点/人物/因果/结局，明确年份与「据参考1」或「（待核）」）\\n二、【制度与银钱门道】（官私怎么收钱、怎么抽成、怎么打仗或卡脖子，拆清利益链）\\n三、【正文画面与行话细节】（物价参照、器物称谓、穿着礼节、可让读者一秒入戏的烟火质感）\\n四、【本书实战切入点】（主角怎么借这事造富/爬科技/布局清算/制造冷幽默吐槽，严禁写成百科复读机）",' +
+      '"excerpt":"内容摘录（**500—900 字**，必须用换行分成四小段，干货密度拉满）：\\n一、【核心史实脉络】（时间/地点/人物/因果/结局，明确年份与「据参考1」或「（待核）」）\\n二、【制度与钱粮门道】（官私怎么收钱粮、怎么抽成、怎么打仗或卡脖子，拆清利益链）\\n三、【正文画面与行话细节】（物价参照、器物称谓、穿着礼节、可让读者一秒入戏的烟火质感）\\n四、【本书实战切入点】（贴合本书主线与时代，主角怎么借这事破局/筹资/治军/布局或制造反差，严禁写成百科复读机）",' +
       '"note":"作者备注（30—80 字）：最适合用在哪个卷次/剧情节点，以及最需要注意的历史/算术/口径细节",' +
       '"url":"参考资料有链接就填参考1的链接，否则留空"}';
 

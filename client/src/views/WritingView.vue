@@ -3,7 +3,7 @@ import { computed, reactive, ref, watch, onMounted, onBeforeUnmount, nextTick } 
 import { onBeforeRouteLeave, useRouter } from 'vue-router';
 import { useAppStore } from '../store.js';
 import { api } from '../api.js';
-import { countWords, dateStr, timeStr, fmtNum, fmtTime, copyText, truncate, diffParagraphs } from '../utils.js';
+import { countWords, dateStr, timeStr, fmtNum, fmtTime, copyText, truncate, diffParagraphs, findFuzzyRange, replaceFuzzy } from '../utils.js';
 import { MdEditor } from 'md-editor-v3';
 import 'md-editor-v3/lib/style.css';
 
@@ -913,12 +913,18 @@ async function copyAi() {
   store.toast(ok ? '已复制 AI 结果' : '复制失败，请手动选择复制', ok ? 'ok' : 'err');
 }
 
-/* ---------- 边写边聊：实时讨论与改稿 ---------- */
+/* ---------- 边写边聊：实时讨论与手术刀改稿 ---------- */
 const discussListEl = ref(null);
+let discussAbortCtrl = null;
+let discussTimer = null;
+
 const discuss = reactive({
   open: false,
+  wide: false,
   loading: false,
   sending: false,
+  elapsedSec: 0,
+  mode: 'auto', // 'auto' | 'chat' | 'edit'
   input: '',
   withLibrary: false,
   messages: [],
@@ -929,23 +935,86 @@ const discuss = reactive({
   loadedChapterId: null,
 });
 
+const DISCUSS_MODES = [
+  { id: 'auto', label: '⚡ 智能', tip: '自动判断：提问给方案，要改直接出补丁或改稿' },
+  { id: 'chat', label: '💬 仅讨论', tip: '只做诊断与方案推演，不输出大段改稿（响应更快）' },
+  { id: 'edit', label: '✎ 直接改稿', tip: '直接输出可一键落地的手术刀局部补丁或修改稿' },
+];
+
 const DISCUSS_QUICK = [
-  { label: '🔥 诊断AI味与枯燥点', text: '别客气，直接按体检报告和主编眼光指出本章哪里一股AI味（碎片回车、自问自答、捧哏对白、文艺金句结尾）和哪里读着无聊，给具体怎么改活的方案。' },
-  { label: '🎭 改活对白与反差笑点', text: '把当前段落/章节里平淡或捧哏式的对话彻底改活：给配角加上私心和小动作，加一两处晚明市井损话或冷幽默反差，直接给修改稿。' },
-  { label: '对照全库核查设定', text: '请对照数据库里的大纲、人物库、世界观、时间线和伏笔台，检查当前章节有没有人物口吻、史实年份或设定冲突。' },
-  { label: '讨论下一步怎么写', text: '结合本章细纲、全库伏笔和下一章预告，讨论一下接下来怎么推进更有冲突和翻页欲，给 2—3 个具体方案。' },
-  { label: '强化动作与活钩子', text: '把当前内容里的平淡叙述或文艺金句结尾改成具体动作、烟火物件细节和带悬念的活钩子，直接给出修改稿。' },
+  {
+    label: '🩺 查称呼与逻辑',
+    mode: 'chat',
+    text: '对照全库人物关系、称呼铁律和上一章状态快照，逐条排查本章有没有亲属/主仆称呼错乱、配角上帝视角穿帮、钱账/时间/人数/物理常识硬伤或人物无脑降智，直接贴原句指出根因与改法。',
+  },
+  {
+    label: '✂ 手术刀局部修',
+    mode: 'edit',
+    text: '不重写写得好的段落，专门找出本章称呼、逻辑衔接、POV 穿帮或生硬对白的毛病，用多处局部修改补丁精准修补，每处说明理由。',
+  },
+  {
+    label: '🔥 诊AI味/枯燥',
+    mode: 'chat',
+    text: '别客气，结合体检报告和主编眼光指出本章哪里有 AI 腔（套话、碎片回车、车轱辘复读、文艺金句结尾）以及哪里读着发平发干，给具体改活方案。',
+  },
+  {
+    label: '🎭 改活对白张力',
+    mode: 'edit',
+    text: '把当前选段或本章里平淡、捧哏式的对话彻底改活：给配角加上私心、潜台词和小动作，压缩废话，直接输出修改稿或局部补丁。',
+  },
+  {
+    label: '🎯 强钩子与爽感',
+    mode: 'edit',
+    text: '强化当前内容的冲突节奏与章末活钩子：把平淡叙述或总结收尾改成具体动作、烟火器物细节与带拉扯感的异变，直接输出修改稿。',
+  },
+  {
+    label: '🧭 推演下步剧情',
+    mode: 'chat',
+    text: '结合本章细纲、全库伏笔和下一章预告，推演接下来怎么推进更有冲突张力和翻页欲，给 2—3 套差异化方案并比较利弊。',
+  },
 ];
 
 const EDIT_MODE_LABEL = {
-  replace_selection: '建议替换选段',
-  replace_all: '建议修改正文',
-  append: '建议追加正文',
-  summary: '建议修改摘要',
+  patches: '✂ 手术刀局部修改',
+  replace_selection: '精准替换选段',
+  replace_all: '整章修改稿',
+  append: '续写追加段落',
+  summary: '修改本章摘要',
 };
 
 function hydrateMsg(m) {
-  return { ...m, draftText: m.editText || '' };
+  const rawPatches = Array.isArray(m.patches) ? m.patches : [];
+  const patchItems = rawPatches.map((p) => ({
+    find: String(p.find || ''),
+    replace: String(p.replace || ''),
+    draftReplace: String(p.replace || ''),
+    reason: String(p.reason || ''),
+    applied: !!p.applied,
+    checked: !p.applied,
+    editing: false,
+  }));
+  const defaultTab = m.editMode === 'replace_all' || m.editMode === 'replace_selection' ? 'diff' : 'edit';
+  return {
+    ...m,
+    draftText: m.editText || '',
+    patchItems,
+    viewTab: defaultTab,
+  };
+}
+
+function stopDiscussTimer() {
+  if (discussTimer) {
+    clearInterval(discussTimer);
+    discussTimer = null;
+  }
+}
+
+function stopDiscuss() {
+  if (discussAbortCtrl) {
+    discussAbortCtrl.abort();
+    discussAbortCtrl = null;
+  }
+  stopDiscussTimer();
 }
 
 function scrollDiscussBottom() {
@@ -990,6 +1059,8 @@ function toggleDiscuss() {
 watch(
   () => ch.value && ch.value.id,
   (id) => {
+    stopDiscuss();
+    discuss.sending = false;
     discuss.selection = '';
     discuss.liveSelection = '';
     discuss.error = '';
@@ -1033,7 +1104,6 @@ function clearSelectionQuote() {
 }
 
 function findSelectionForMsg(msgIndex) {
-  // 向上找紧邻的用户消息里是否带了引用选段
   for (let i = msgIndex - 1; i >= 0; i--) {
     const m = discuss.messages[i];
     if (m.role === 'user') return m.selection || '';
@@ -1041,53 +1111,182 @@ function findSelectionForMsg(msgIndex) {
   return '';
 }
 
+function findUserPromptForMsg(msgIndex) {
+  for (let i = msgIndex - 1; i >= 0; i--) {
+    const m = discuss.messages[i];
+    if (m.role === 'user') return m;
+  }
+  return null;
+}
+
 function canReplaceSelection(msgIndex) {
   const c = ch.value;
   if (!c) return false;
   const sel = findSelectionForMsg(msgIndex) || discuss.selection || discuss.liveSelection;
-  return !!(sel && c.content && c.content.includes(sel));
+  return !!(sel && c.content && findFuzzyRange(c.content, sel));
 }
 
-async function sendDiscuss(presetText = '') {
+function isPatchMatched(p) {
+  const c = ch.value;
+  if (!c || !p || !p.find) return false;
+  return !!findFuzzyRange(c.content || '', p.find);
+}
+
+function countMatchedPatches(m) {
+  if (!m || !Array.isArray(m.patchItems)) return 0;
+  return m.patchItems.filter((p) => p.applied || isPatchMatched(p)).length;
+}
+
+function countCheckedPatches(m) {
+  if (!m || !Array.isArray(m.patchItems)) return 0;
+  return m.patchItems.filter((p) => p.checked && !p.applied && isPatchMatched(p)).length;
+}
+
+function toggleAllPatches(m) {
+  if (!m || !Array.isArray(m.patchItems)) return;
+  const eligible = m.patchItems.filter((p) => !p.applied && isPatchMatched(p));
+  const allChecked = eligible.length > 0 && eligible.every((p) => p.checked);
+  for (const p of eligible) p.checked = !allChecked;
+}
+
+/* 单块改稿的智能折叠 Diff（只突出改动段落，长未改动区间折叠为“略过 N 段”） */
+function buildCompactDiff(m, msgIndex) {
+  const c = ch.value;
+  if (!c || !m) return [];
+  const orig =
+    m.editMode === 'replace_selection'
+      ? findSelectionForMsg(msgIndex) || discuss.selection || discuss.liveSelection || ''
+      : m.editMode === 'summary'
+        ? c.summary || ''
+        : c.content || '';
+  const ops = diffParagraphs(orig, m.draftText || '');
+  const out = [];
+  let eqBuf = [];
+  const flushEq = () => {
+    if (!eqBuf.length) return;
+    if (eqBuf.length <= 2) {
+      for (const item of eqBuf) out.push(item);
+    } else {
+      out.push(eqBuf[0]);
+      out.push({ type: 'fold', count: eqBuf.length - 2 });
+      out.push(eqBuf[eqBuf.length - 1]);
+    }
+    eqBuf = [];
+  };
+  for (const op of ops) {
+    if (op.type === 'eq') {
+      eqBuf.push(op);
+    } else {
+      flushEq();
+      out.push(op);
+    }
+  }
+  flushEq();
+  return out;
+}
+
+function diffWordDelta(m, msgIndex) {
+  const c = ch.value;
+  if (!c || !m) return 0;
+  if (m.editMode === 'append') return countWords(m.draftText || '');
+  const orig =
+    m.editMode === 'replace_selection'
+      ? findSelectionForMsg(msgIndex) || discuss.selection || discuss.liveSelection || ''
+      : m.editMode === 'summary'
+        ? c.summary || ''
+        : c.content || '';
+  return countWords(m.draftText || '') - countWords(orig);
+}
+
+async function sendDiscuss(presetText = '', opts = {}) {
   const c = ch.value;
   if (!c || discuss.sending) return;
   const text = String(presetText || discuss.input || '').trim();
   if (!text) return;
 
-  discuss.sending = true;
-  discuss.error = '';
-  const quoted = discuss.selection || '';
-  if (!presetText) discuss.input = '';
-  discuss.selection = '';
+  const chosenMode = opts.mode || discuss.mode || 'auto';
+  const quoted = opts.selection !== undefined ? opts.selection : discuss.selection || '';
 
-  // 乐观展示用户消息，让界面立刻有反馈
-  const tempUser = { id: 'tmp_' + Date.now(), role: 'user', content: text, selection: quoted, pending: true };
+  discuss.sending = true;
+  discuss.elapsedSec = 0;
+  discuss.error = '';
+  if (!presetText) discuss.input = '';
+  if (opts.selection === undefined) discuss.selection = '';
+
+  const tempUser = { id: 'tmp_' + Date.now(), role: 'user', content: text, selection: quoted, intent: chosenMode, pending: true };
   discuss.messages.push(tempUser);
   scrollDiscussBottom();
 
+  discussAbortCtrl = new AbortController();
+  const startedAt = Date.now();
+  stopDiscussTimer();
+  discussTimer = setInterval(() => {
+    discuss.elapsedSec = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+  }, 500);
+
   try {
     await flushNow();
-    const res = await api.post(`/projects/${store.currentId}/ai/discuss`, {
-      chapterId: c.id,
-      message: text,
-      selection: quoted,
-      withLibrary: discuss.withLibrary,
-    });
-    // 用后端持久化消息替换临时消息
+    const res = await api.post(
+      `/projects/${store.currentId}/ai/discuss`,
+      {
+        chapterId: c.id,
+        message: text,
+        selection: quoted,
+        mode: chosenMode,
+        withLibrary: discuss.withLibrary,
+      },
+      { signal: discussAbortCtrl.signal }
+    );
     const idx = discuss.messages.indexOf(tempUser);
     if (idx >= 0) discuss.messages.splice(idx, 1, hydrateMsg(res.userMsg), hydrateMsg(res.assistantMsg));
     else discuss.messages.push(hydrateMsg(res.userMsg), hydrateMsg(res.assistantMsg));
     const u = res.usage || {};
-    discuss.meta = `全库上下文 ${fmtNum(res.contextWords || 0)} 字 · 本轮 ${fmtNum((u.prompt_tokens || 0) + (u.completion_tokens || 0))} tokens`;
+    const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
+    discuss.meta = `耗时 ${secs}s · 全库 ${fmtNum(res.contextWords || 0)} 字 · ${fmtNum((u.prompt_tokens || 0) + (u.completion_tokens || 0))} tok`;
     scrollDiscussBottom();
   } catch (e) {
     const idx = discuss.messages.indexOf(tempUser);
     if (idx >= 0) discuss.messages.splice(idx, 1);
     if (!presetText) discuss.input = text;
-    if (quoted) discuss.selection = quoted;
-    discuss.error = e.message || '发送失败';
+    if (quoted && opts.selection === undefined) discuss.selection = quoted;
+    if (e && e.name === 'AbortError') {
+      store.toast('已停止本次生成');
+    } else {
+      discuss.error = e.message || '发送失败';
+    }
   } finally {
+    discussAbortCtrl = null;
+    stopDiscussTimer();
     discuss.sending = false;
+  }
+}
+
+function sendQuickDiscuss(q) {
+  if (!q || discuss.sending) return;
+  discuss.mode = q.mode || 'auto';
+  sendDiscuss(q.text, { mode: q.mode || 'auto' });
+}
+
+function retryDiscussTurn(msgIndex) {
+  if (discuss.sending) return;
+  const userMsg = findUserPromptForMsg(msgIndex);
+  if (!userMsg || !userMsg.content) return;
+  sendDiscuss(userMsg.content, {
+    mode: userMsg.intent || discuss.mode || 'auto',
+    selection: userMsg.selection || '',
+  });
+}
+
+async function deleteDiscussTurn(m) {
+  const c = ch.value;
+  if (!c || !m || !m.id || String(m.id).startsWith('tmp_') || discuss.sending) return;
+  try {
+    const res = await api.del(`/projects/${store.currentId}/chapters/${c.id}/discussions/${m.id}?pair=1`);
+    const removed = new Set(res.removedIds || [m.id]);
+    discuss.messages = discuss.messages.filter((x) => !removed.has(x.id));
+    store.toast('已删除该轮讨论，避免污染后续上下文');
+  } catch (e) {
+    store.toast('删除失败：' + e.message, 'err');
   }
 }
 
@@ -1112,6 +1311,68 @@ async function clearDiscuss() {
   }
 }
 
+async function applyDiscussPatches(msg, onlyIndex = -1) {
+  const c = ch.value;
+  if (!c || !msg || !Array.isArray(msg.patchItems)) return;
+
+  const indices =
+    onlyIndex >= 0
+      ? [onlyIndex]
+      : msg.patchItems.map((p, i) => (p.checked && !p.applied ? i : -1)).filter((i) => i >= 0);
+
+  if (!indices.length) {
+    store.toast('请先勾选至少一处可定位的修改项', 'err');
+    return;
+  }
+
+  let nextContent = c.content || '';
+  const appliedIndices = [];
+  const missed = [];
+
+  for (const idx of indices) {
+    const item = msg.patchItems[idx];
+    if (!item) continue;
+    const replaced = replaceFuzzy(nextContent, item.find, item.draftReplace);
+    if (replaced !== null) {
+      nextContent = replaced;
+      appliedIndices.push(idx);
+    } else {
+      missed.push(idx + 1);
+    }
+  }
+
+  if (!appliedIndices.length) {
+    store.toast('未能在正文中定位所选原句（可能已被手动改动），请复制手动替换', 'err');
+    return;
+  }
+
+  pushUndo(c, `讨论改稿 · 局部精修 ${appliedIndices.length} 处`);
+  applyBodyContent(c, nextContent);
+  await flushNow();
+
+  for (const idx of appliedIndices) {
+    msg.patchItems[idx].applied = true;
+    msg.patchItems[idx].checked = false;
+    msg.patchItems[idx].editing = false;
+  }
+  if (msg.patchItems.every((p) => p.applied)) {
+    msg.applied = true;
+  }
+  if (msg.id && !String(msg.id).startsWith('tmp_')) {
+    api
+      .patch(`/projects/${store.currentId}/chapters/${c.id}/discussions/${msg.id}`, {
+        appliedPatchIndices: appliedIndices,
+        applied: msg.applied,
+      })
+      .catch(() => {});
+  }
+
+  const tip = missed.length
+    ? `已精准应用 ${appliedIndices.length} 处修改（第 ${missed.join('、')} 处未定位跳过，可点「↶ 撤回」还原）`
+    : `已精准应用 ${appliedIndices.length} 处局部修改并保存（可点「↶ 撤回」还原）`;
+  store.toast(tip, missed.length ? 'err' : 'ok');
+}
+
 async function applyDiscussEdit(msg, msgIndex, mode) {
   const c = ch.value;
   if (!c) return;
@@ -1120,12 +1381,13 @@ async function applyDiscussEdit(msg, msgIndex, mode) {
 
   if (mode === 'replace_selection') {
     const orig = findSelectionForMsg(msgIndex) || discuss.selection || discuss.liveSelection;
-    if (!orig || !c.content.includes(orig)) {
+    const replaced = orig ? replaceFuzzy(c.content || '', orig, text) : null;
+    if (replaced === null) {
       store.toast('未在正文中找到原选中片段（可能已被手动改过），请使用「替换正文」或复制手动粘贴', 'err');
       return;
     }
     pushUndo(c, '讨论改稿 · 替换选段');
-    applyBodyContent(c, c.content.replace(orig, text));
+    applyBodyContent(c, replaced);
     discuss.liveSelection = '';
     store.toast('已精准替换选中片段并保存（可点「↶ 撤回」还原）');
   } else if (mode === 'replace_all') {
@@ -1159,8 +1421,12 @@ async function copyDiscussText(text) {
   store.toast(ok ? '已复制到剪贴板' : '复制失败', ok ? 'ok' : 'err');
 }
 
+function askToWritePatches() {
+  sendDiscuss('请按你刚才的讨论诊断方案，用多处局部修改补丁（不破坏好段落）直接给出可一键应用的精准修改。', { mode: 'edit' });
+}
+
 function askToWriteEdit() {
-  sendDiscuss('请按你刚才的讨论方案，直接写出可直接应用到正文的修改稿。');
+  sendDiscuss('请按你刚才的讨论方案，直接写出可直接应用到正文的完整修改稿。', { mode: 'edit' });
 }
 
 async function aiSummarize() {
@@ -1385,6 +1651,7 @@ onMounted(() => {
   window.addEventListener('beforeunload', onBeforeUnload);
 });
 onBeforeUnmount(() => {
+  stopDiscuss();
   if (store.flushHook === flushNow) store.flushHook = null;
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('beforeunload', onBeforeUnload);
@@ -1581,12 +1848,12 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
                   </button>
                 </div>
                 <div class="md-snap-form">
-                  <label><span>季节/时点</span><input v-model="snapForm.time" placeholder="如：天启四年春 · 距长崎三日" @blur="saveSnapEdits" /></label>
-                  <label><span>结束地点</span><input v-model="snapForm.location" placeholder="如：福宁号底舱修械间" @blur="saveSnapEdits" /></label>
-                  <label><span>手头银钱</span><input v-model="snapForm.cashOnHand" placeholder="如：暗舱缴获碎银200余两" @blur="saveSnapEdits" /></label>
-                  <label><span>局面变化</span><input v-model="snapForm.summaryDelta" placeholder="如：拆穿80担私丝假账，结识鲁三/高猛/赵虎" @blur="saveSnapEdits" /></label>
-                  <label class="full"><span>关键物件（分号隔开）</span><input v-model="snapForm.keyItems" placeholder="如：长崎八百两死契；平户番馆洋文收条；六张叠片短弩" @blur="saveSnapEdits" /></label>
-                  <label class="full"><span>未结债务/约定（分号隔开）</span><input v-model="snapForm.openCommitments" placeholder="如：抵长崎烧死契改签二两月饷活契；明早王怀堵舱" @blur="saveSnapEdits" /></label>
+                  <label><span>季节/时点</span><input v-model="snapForm.time" placeholder="如：某年春 · 午后" @blur="saveSnapEdits" /></label>
+                  <label><span>结束地点</span><input v-model="snapForm.location" placeholder="本章结束时主角所在位置" @blur="saveSnapEdits" /></label>
+                  <label><span>手头钱粮</span><input v-model="snapForm.cashOnHand" placeholder="按本书货币口径记录当前钱粮/银两" @blur="saveSnapEdits" /></label>
+                  <label><span>局面变化</span><input v-model="snapForm.summaryDelta" placeholder="一句话概括本章结束后局势变化" @blur="saveSnapEdits" /></label>
+                  <label class="full"><span>关键物件（分号隔开）</span><input v-model="snapForm.keyItems" placeholder="重要契据、信物、兵器或物资，用分号隔开" @blur="saveSnapEdits" /></label>
+                  <label class="full"><span>未结债务/约定（分号隔开）</span><input v-model="snapForm.openCommitments" placeholder="未兑现的约定、期限或隐患，用分号隔开" @blur="saveSnapEdits" /></label>
                 </div>
                 <div v-if="ch.stateSnapshot && ch.stateSnapshot.characters && ch.stateSnapshot.characters.length" class="md-char-tags">
                   <span v-for="(sc, si) in ch.stateSnapshot.characters.slice(0, 6)" :key="si" class="md-char-chip" :title="`${sc.location || ''}｜伤病:${sc.injuries || '无'}｜已知:${sc.knows || '—'}`">
@@ -1739,15 +2006,22 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
         </div>
       </aside>
 
-      <!-- 右侧：边写边聊 · 实时讨论与改稿面板 -->
-      <aside v-if="discuss.open" class="discuss-rail panel">
+      <!-- 右侧：边写边聊 · 实时讨论与手术刀改稿面板 -->
+      <aside v-if="discuss.open" class="discuss-rail panel" :class="{ wide: discuss.wide }">
         <div class="discuss-head">
           <div class="discuss-title">
             <span>💬 写作讨论与改稿</span>
-            <small>串联全库资料 · 随时修改正文</small>
+            <small>串联全库 · 手术刀补丁 · 改前后质检对比</small>
           </div>
           <div class="discuss-head-actions">
             <button v-if="canUndo" class="btn btn-sm btn-undo" title="撤回上一次 AI 改稿" @click="undoLastAiEdit">↶ 撤回</button>
+            <button
+              class="btn btn-sm"
+              :title="discuss.wide ? '切回标准宽度' : '加宽讨论栏方便查看对比'"
+              @click="discuss.wide = !discuss.wide"
+            >
+              {{ discuss.wide ? '⤡ 窄栏' : '⤢ 宽栏' }}
+            </button>
             <button class="btn btn-sm" :disabled="!discuss.messages.length || discuss.sending" title="清空本章讨论记录" @click="clearDiscuss">
               清空
             </button>
@@ -1778,8 +2052,9 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
             v-for="q in DISCUSS_QUICK"
             :key="q.label"
             class="dq-btn"
+            :class="{ 'dq-edit': q.mode === 'edit' }"
             :disabled="discuss.sending"
-            @click="sendDiscuss(q.text)"
+            @click="sendQuickDiscuss(q)"
           >
             {{ q.label }}
           </button>
@@ -1793,8 +2068,8 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
           </div>
           <div v-else-if="!discuss.messages.length" class="discuss-empty">
             <div class="de-ico">💬</div>
-            <p>随时讨论剧情、核对全库设定，或直接让 AI 帮你改稿。</p>
-            <small>在左侧编辑器选中一段文字后，可点「引用选段」精准修改局部段落；所有改稿都支持一键应用与「↶ 撤回」。</small>
+            <p>查称呼逻辑、讨剧情方案，或用手术刀精准精修局部段落。</p>
+            <small>支持「仅讨论 / 直接改稿」切换、多处局部补丁勾选落盘、红绿 Diff 对比与改前后质量体检；所有改稿均可一键「↶ 撤回」。</small>
           </div>
 
           <div
@@ -1804,8 +2079,23 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
             :class="m.role === 'user' ? 'dmsg-user' : 'dmsg-ai'"
           >
             <div class="dmsg-head">
-              <span class="dmsg-role">{{ m.role === 'user' ? '作者' : '✦ AI 搭档' }}</span>
-              <span v-if="m.createdAt" class="dmsg-time">{{ fmtTime(m.createdAt) }}</span>
+              <span class="dmsg-role">
+                {{ m.role === 'user' ? '作者' : '✦ AI 搭档' }}
+                <em v-if="m.intent === 'chat'" class="dmsg-intent">仅讨论</em>
+                <em v-else-if="m.intent === 'edit'" class="dmsg-intent edit">改稿</em>
+              </span>
+              <div class="dmsg-head-r">
+                <span v-if="m.createdAt" class="dmsg-time">{{ fmtTime(m.createdAt) }}</span>
+                <button
+                  v-if="m.role === 'assistant' && m.id && !String(m.id).startsWith('tmp_')"
+                  class="dmsg-mini-btn"
+                  title="删除本轮问答（防跑偏对话污染上下文）"
+                  :disabled="discuss.sending"
+                  @click="deleteDiscussTurn(m)"
+                >
+                  🗑
+                </button>
+              </div>
             </div>
 
             <div v-if="m.selection" class="dmsg-quote">
@@ -1815,14 +2105,119 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
 
             <div class="dmsg-body">{{ m.content }}</div>
 
-            <!-- AI 可直接应用的改稿卡片 -->
-            <div v-if="m.role === 'assistant' && m.editText" class="dmsg-patch">
+            <!-- 改前后零延迟质检对比条 -->
+            <div v-if="m.role === 'assistant' && m.diagnostics && m.diagnostics.after" class="dp-diag">
+              <span
+                class="dp-metric"
+                :class="m.diagnostics.after.ai >= m.diagnostics.before.ai ? 'up' : 'down'"
+                title="AI 味体检分（越高越像真人）"
+              >
+                AI味 {{ m.diagnostics.before.ai }}→{{ m.diagnostics.after.ai }}
+              </span>
+              <span
+                class="dp-metric"
+                :class="m.diagnostics.after.eng >= m.diagnostics.before.eng ? 'up' : 'down'"
+                title="阅读趣味度（开篇/对白/烟火/钩子）"
+              >
+                趣味 {{ m.diagnostics.before.eng }}→{{ m.diagnostics.after.eng }}
+              </span>
+              <span
+                class="dp-metric"
+                :class="(m.diagnostics.after.lintHigh + m.diagnostics.after.lintMed) <= (m.diagnostics.before.lintHigh + m.diagnostics.before.lintMed) ? 'up' : 'down'"
+                :title="(m.diagnostics.after.hits && m.diagnostics.after.hits.length) ? '改后残留硬伤：\n' + m.diagnostics.after.hits.join('\n') : '改后硬校验 0 命中'"
+              >
+                硬伤 {{ m.diagnostics.before.lintHigh + m.diagnostics.before.lintMed }}→{{ m.diagnostics.after.lintHigh + m.diagnostics.after.lintMed }}
+              </span>
+              <span class="dp-metric neutral">
+                {{ m.diagnostics.after.words - m.diagnostics.before.words >= 0 ? '+' : '' }}{{ m.diagnostics.after.words - m.diagnostics.before.words }} 字
+              </span>
+            </div>
+
+            <!-- 卡片 A：多处手术刀局部补丁 -->
+            <div v-if="m.role === 'assistant' && m.editMode === 'patches' && m.patchItems && m.patchItems.length" class="dmsg-patch">
+              <div class="dp-head">
+                <span class="dp-badge">{{ EDIT_MODE_LABEL.patches }} · {{ m.patchItems.length }} 处</span>
+                <span class="dp-wc">✓ {{ countMatchedPatches(m) }}/{{ m.patchItems.length }} 处已定位</span>
+                <button class="link-btn" style="margin-left: auto" @click="toggleAllPatches(m)">全选/取消</button>
+                <span v-if="m.applied" class="dp-applied">✓ 已全部应用</span>
+              </div>
+
+              <div class="dp-patch-list">
+                <div
+                  v-for="(pt, pi) in m.patchItems"
+                  :key="pi"
+                  class="dp-patch-item"
+                  :class="{ applied: pt.applied, missed: !pt.applied && !isPatchMatched(pt) }"
+                >
+                  <div class="dpi-head">
+                    <label class="dpi-check">
+                      <input type="checkbox" v-model="pt.checked" :disabled="pt.applied || !isPatchMatched(pt)" />
+                      <b>#{{ pi + 1 }}</b>
+                      <span class="dpi-reason">{{ pt.reason || '局部精修' }}</span>
+                    </label>
+                    <div class="dpi-tags">
+                      <span v-if="pt.applied" class="dpi-st ok">✓ 已应用</span>
+                      <span v-else-if="isPatchMatched(pt)" class="dpi-st match">✓ 已定位</span>
+                      <span v-else class="dpi-st miss">⚠ 原文已变动</span>
+                      <button v-if="!pt.applied" class="link-btn" @click="pt.editing = !pt.editing">{{ pt.editing ? '收起' : '微调' }}</button>
+                      <button
+                        v-if="!pt.applied && isPatchMatched(pt)"
+                        class="link-btn"
+                        @click="applyDiscussPatches(m, pi)"
+                      >
+                        应用此条
+                      </button>
+                    </div>
+                  </div>
+                  <div class="dpi-diff-del"><span class="dpi-lbl">原</span>{{ pt.find }}</div>
+                  <textarea v-if="pt.editing" v-model="pt.draftReplace" class="dp-edit dp-edit-sm" rows="3" spellcheck="false"></textarea>
+                  <div v-else class="dpi-diff-add"><span class="dpi-lbl">改</span>{{ pt.draftReplace }}</div>
+                </div>
+              </div>
+
+              <div class="dp-actions">
+                <button
+                  class="btn btn-sm btn-neon"
+                  :disabled="countCheckedPatches(m) === 0"
+                  @click="applyDiscussPatches(m, -1)"
+                >
+                  ✦ 应用所选 {{ countCheckedPatches(m) }} 处修改
+                </button>
+                <button class="btn btn-sm" @click="copyDiscussText(m.patchItems.map(p => p.draftReplace).join('\n\n'))">复制改文</button>
+                <button class="btn btn-sm" :disabled="discuss.sending" @click="retryDiscussTurn(idx)">↻ 重试</button>
+              </div>
+            </div>
+
+            <!-- 卡片 B：单块改稿（带 红绿 Diff 对比 / 编辑 双视图） -->
+            <div v-else-if="m.role === 'assistant' && m.editText" class="dmsg-patch">
               <div class="dp-head">
                 <span class="dp-badge">{{ EDIT_MODE_LABEL[m.editMode] || '修改稿' }}</span>
-                <span class="dp-wc">{{ fmtNum(countWords(m.draftText)) }} 字（可直接微调）</span>
+                <span class="dp-wc">
+                  {{ fmtNum(countWords(m.draftText)) }} 字
+                  <template v-if="m.editMode !== 'append'">
+                    ({{ diffWordDelta(m, idx) >= 0 ? '+' : '' }}{{ diffWordDelta(m, idx) }})
+                  </template>
+                </span>
+                <div v-if="m.editMode !== 'append'" class="dp-tabs">
+                  <button class="dp-tab" :class="{ active: m.viewTab === 'diff' }" @click="m.viewTab = 'diff'">对比</button>
+                  <button class="dp-tab" :class="{ active: m.viewTab === 'edit' }" @click="m.viewTab = 'edit'">编辑</button>
+                </div>
                 <span v-if="m.applied" class="dp-applied">✓ 已应用</span>
               </div>
-              <textarea v-model="m.draftText" class="dp-edit" rows="6" spellcheck="false"></textarea>
+
+              <!-- 红绿段落对比视图 -->
+              <div v-if="m.viewTab === 'diff' && m.editMode !== 'append'" class="dp-diff-box">
+                <template v-for="(op, oi) in buildCompactDiff(m, idx)" :key="oi">
+                  <div v-if="op.type === 'fold'" class="dp-diff-fold">…… 略过 {{ op.count }} 段未改动正文 ……</div>
+                  <div v-else-if="op.type === 'eq'" class="dp-diff-eq">{{ op.text }}</div>
+                  <div v-else-if="op.type === 'del'" class="dp-diff-del">- {{ op.text }}</div>
+                  <div v-else-if="op.type === 'add'" class="dp-diff-add">+ {{ op.text }}</div>
+                </template>
+              </div>
+
+              <!-- 可微调文本编辑视图 -->
+              <textarea v-else v-model="m.draftText" class="dp-edit" rows="7" spellcheck="false"></textarea>
+
               <div class="dp-actions">
                 <button
                   v-if="m.editMode === 'replace_selection' || canReplaceSelection(idx)"
@@ -1855,28 +2250,50 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
                   </button>
                 </template>
                 <button class="btn btn-sm" @click="copyDiscussText(m.draftText)">复制</button>
+                <button class="btn btn-sm" :disabled="discuss.sending" @click="retryDiscussTurn(idx)">↻ 重试</button>
               </div>
             </div>
 
             <!-- 普通讨论回复底部快捷操作 -->
             <div v-else-if="m.role === 'assistant'" class="dmsg-foot">
-              <button class="link-btn" :disabled="discuss.sending" @click="askToWriteEdit">✎ 按此方案生成改稿</button>
+              <button class="link-btn" :disabled="discuss.sending" @click="askToWritePatches">✂ 出局部补丁</button>
+              <button class="link-btn" :disabled="discuss.sending" @click="askToWriteEdit">✎ 按此写整章改稿</button>
+              <button class="link-btn" :disabled="discuss.sending" @click="retryDiscussTurn(idx)">↻ 重试</button>
               <button class="link-btn" @click="copyDiscussText(m.content)">复制</button>
             </div>
           </div>
 
-          <div v-if="discuss.sending" class="ai-loading" style="padding: 6px 4px">
+          <div v-if="discuss.sending" class="ai-loading discuss-loading-row">
             <div class="loader"></div>
-            <span>正在对照全库资料思考与起草…</span>
+            <span>
+              {{ discuss.mode === 'chat' ? '正在对照全库诊断与推演' : '正在对照全库思考与起草改稿' }}…
+              <b v-if="discuss.elapsedSec">{{ discuss.elapsedSec }}s</b>
+            </span>
+            <button class="btn btn-sm discuss-stop" @click="stopDiscuss">■ 停止</button>
           </div>
           <div v-if="discuss.error" class="ai-error">⚠ {{ discuss.error }}</div>
         </div>
 
-        <!-- 选段引用提示 + 输入区 -->
+        <!-- 选段引用提示 + 模式切换 + 输入区 -->
         <div class="discuss-compose">
+          <div class="discuss-mode-bar">
+            <span class="dm-label">模式</span>
+            <button
+              v-for="md in DISCUSS_MODES"
+              :key="md.id"
+              class="dm-pill"
+              :class="{ active: discuss.mode === md.id }"
+              :title="md.tip"
+              :disabled="discuss.sending"
+              @click="discuss.mode = md.id"
+            >
+              {{ md.label }}
+            </button>
+          </div>
+
           <div v-if="discuss.selection" class="discuss-sel active">
             <div class="ds-top">
-              <span>📎 已引用选段（{{ fmtNum(countWords(discuss.selection)) }} 字）· AI 可精准改这段</span>
+              <span>📎 已引用选段（{{ fmtNum(countWords(discuss.selection)) }} 字）· AI 将精准改这段</span>
               <button class="link-btn" @click="clearSelectionQuote">取消</button>
             </div>
             <div class="ds-preview">{{ truncate(discuss.selection, 90) }}</div>
@@ -1892,11 +2309,12 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
               class="inp discuss-inp"
               rows="2"
               :disabled="discuss.sending"
-              placeholder="输入讨论想法或修改要求（如：把开头改更有压迫感 / 这句对白太现代重写一下）· Enter 发送，Shift+Enter 换行"
+              :placeholder="discuss.mode === 'chat' ? '输入想讨论的剧情、称呼或逻辑疑问（仅讨论不改正文）· Enter 发送' : discuss.mode === 'edit' ? '直接下达修改指令（如：把这几处称呼错乱和进门试探戏改顺）· Enter 发送' : '输入讨论想法或修改要求（选段后可精准局部改）· Enter 发送，Shift+Enter 换行'"
               @keydown="onDiscussKeydown"
             ></textarea>
-            <button class="btn btn-neon discuss-send" :disabled="discuss.sending || !discuss.input.trim()" @click="sendDiscuss()">
-              {{ discuss.sending ? '…' : '发送' }}
+            <button v-if="discuss.sending" class="btn discuss-send discuss-stop" @click="stopDiscuss">■ 停止</button>
+            <button v-else class="btn btn-neon discuss-send" :disabled="!discuss.input.trim()" @click="sendDiscuss()">
+              发送
             </button>
           </div>
           <div v-if="discuss.meta" class="discuss-meta">{{ discuss.meta }}</div>
@@ -2369,18 +2787,18 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
 
           <div class="char-form">
             <div class="char-grid">
-              <label>姓名<span class="req">*</span><input v-model="charDlg.f.name" placeholder="如：王更夫" /></label>
+              <label>姓名<span class="req">*</span><input v-model="charDlg.f.name" placeholder="角色姓名或浑名" /></label>
               <label>字号 / 别称<input v-model="charDlg.f.alias" placeholder="可空" /></label>
-              <label>身份 / 职业<input v-model="charDlg.f.role" placeholder="如：吴淞口更夫" /></label>
-              <label>阵营 / 归属<input v-model="charDlg.f.camp" placeholder="如：松江府市井" /></label>
+              <label>身份 / 职业<input v-model="charDlg.f.role" placeholder="角色身份或行当" /></label>
+              <label>阵营 / 归属<input v-model="charDlg.f.camp" placeholder="所属地域、势力或阵营" /></label>
               <label>状态
                 <select v-model="charDlg.f.status">
                   <option v-for="s in ['在场', '离场', '死亡']" :key="s" :value="s">{{ s }}</option>
                 </select>
               </label>
               <label>年龄<input v-model="charDlg.f.age" placeholder="如：40" /></label>
-              <label>首次出场<input v-model="charDlg.f.firstChapter" placeholder="如：第1章 遗物" /></label>
-              <label>标签<input v-model="charDlg.f.tags" placeholder="逗号分隔，如：路人,松江" /></label>
+              <label>首次出场<input v-model="charDlg.f.firstChapter" placeholder="如：第1章" /></label>
+              <label>标签<input v-model="charDlg.f.tags" placeholder="逗号分隔，如：配角,市井" /></label>
             </div>
             <label class="char-full">外貌 / 标志物<textarea v-model="charDlg.f.appearance" rows="2" placeholder="1 句，给一个可记住的细节"></textarea></label>
             <label class="char-full">性格<textarea v-model="charDlg.f.personality" rows="2"></textarea></label>

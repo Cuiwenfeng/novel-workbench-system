@@ -120,3 +120,44 @@ export function diffParagraphs(oldText, newText) {
   while (j < m) ops.push({ type: 'add', text: b[j++] });
   return ops;
 }
+
+/* 容错定位正文片段（精确匹配优先，失败时忽略空白/换行差异精准定位） */
+export function findFuzzyRange(content, target) {
+  const src = String(content || '');
+  const needle = String(target || '').trim();
+  if (!src || !needle) return null;
+  const exactIdx = src.indexOf(needle);
+  if (exactIdx >= 0) return { start: exactIdx, end: exactIdx + needle.length };
+
+  const normChars = [];
+  const posMap = [];
+  let prevSpace = false;
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (/\s/.test(ch)) {
+      if (!prevSpace) {
+        normChars.push(' ');
+        posMap.push(i);
+        prevSpace = true;
+      }
+    } else {
+      normChars.push(ch);
+      posMap.push(i);
+      prevSpace = false;
+    }
+  }
+  const normSrc = normChars.join('');
+  const normNeedle = needle.replace(/\s+/g, ' ').trim();
+  if (!normNeedle) return null;
+  const ni = normSrc.indexOf(normNeedle);
+  if (ni < 0) return null;
+  const start = posMap[ni];
+  const end = posMap[ni + normNeedle.length - 1] + 1;
+  return { start, end };
+}
+
+export function replaceFuzzy(content, target, replacement) {
+  const range = findFuzzyRange(content, target);
+  if (!range) return null;
+  return content.slice(0, range.start) + replacement + content.slice(range.end);
+}

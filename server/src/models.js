@@ -36,14 +36,29 @@ const projectSchema = new Schema(
 );
 
 /* ------------------------------ 章节 ------------------------------ */
+const discussionPatchSchema = new Schema(
+  {
+    find: { type: String, default: '' },
+    replace: { type: String, default: '' },
+    reason: { type: String, default: '' },
+    applied: { type: Boolean, default: false },
+  },
+  { _id: false }
+);
+
 const discussionMsgSchema = new Schema(
   {
     role: { type: String, enum: ['user', 'assistant'], required: true },
     content: { type: String, default: '' },
     selection: { type: String, default: '' },
-    // AI 建议的修改类型：'' | 'replace_all' | 'replace_selection' | 'append' | 'summary'
+    // 提问意图模式：'' | 'auto' | 'chat' | 'edit'
+    intent: { type: String, default: '' },
+    // AI 建议的修改类型：'' | 'patches' | 'replace_all' | 'replace_selection' | 'append' | 'summary'
     editMode: { type: String, default: '' },
     editText: { type: String, default: '' },
+    patches: { type: [discussionPatchSchema], default: () => [] },
+    // 改前/改后零延迟体检对比快照
+    diagnostics: { type: Schema.Types.Mixed, default: null },
     applied: { type: Boolean, default: false },
     createdAt: { type: Date, default: Date.now },
   },

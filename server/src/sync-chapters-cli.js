@@ -22,8 +22,8 @@ const arg = (name, def = '') => {
 };
 const hasFlag = (name) => process.argv.includes(`--${name}`);
 
-const PROGRESS_FILE = '/tmp/novel_sync_progress.json';
-const LOG_FILE = '/tmp/novel_sync_progress.log';
+let PROGRESS_FILE = '/tmp/novel_sync_progress.json';
+let LOG_FILE = '/tmp/novel_sync_progress.log';
 
 const sha1Short = (s) => crypto.createHash('sha1').update(String(s)).digest('hex').slice(0, 16);
 function parseJsonLoose(raw) {
@@ -34,8 +34,9 @@ function parseJsonLoose(raw) {
   return null;
 }
 
-/* 与 routes/ai.js 的 buildTimeAnchor 保持一致 */
-const ERA_YEAR_RE = /(天启|崇祯|万历|泰昌|顺治|永历|弘光|康熙)\s*[元一二三四五六七八九十\d]+\s*年(?:\s*[（(]\s*1[6-7]\d{2}\s*[）)])?/;
+/* 与 routes/ai.js 的 buildTimeAnchor 保持一致（支持跨朝代年号与公元纪年） */
+const ERA_YEAR_RE =
+  /(?:(?:武德|贞观|永徽|开元|天宝|至德|乾元|建中|元和|大和|开成|会昌|大中|咸通|乾符|广明|中和|光启|文德|龙纪|大顺|景福|乾宁|光化|天复|天祐|建隆|太平兴国|景祐|庆历|嘉祐|熙宁|元丰|元祐|绍圣|政和|宣和|靖康|建炎|绍兴|乾道|淳熙|嘉定|景定|祥兴|至元|至正|洪武|建文|永乐|宣德|正统|景泰|天顺|成化|弘治|正德|嘉靖|隆庆|万历|泰昌|天启|崇祯|弘光|隆武|永历|顺治|康熙|雍正|乾隆|嘉庆|道光)\s*[元一二三四五六七八九十\d]+\s*年(?:\s*[（(]\s*\d{3,4}\s*[）)])?|公元\s*\d{3,4}\s*年)/;
 function pickEraYear(text) {
   const m = String(text || '').match(ERA_YEAR_RE);
   return m ? m[0].replace(/\s+/g, '') : '';
@@ -86,10 +87,21 @@ function saveProgress(p) {
 async function main() {
   const uri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/novel_workbench';
   await mongoose.connect(uri, { serverSelectionTimeoutMS: 10000 });
-  const project = (await Project.findOne({}).lean()) || null;
-  if (!project) throw new Error('没有项目');
-  const pid = arg('pid', String(project._id));
+  const allProjects = await Project.find({}, { title: 1 }).lean();
+  if (!allProjects.length) throw new Error('没有项目');
+  const explicitPid = arg('pid', '');
+  if (!explicitPid && allProjects.length > 1) {
+    console.error('库中有多部作品，请显式指定 --pid=<项目id> 以防误同步他书：');
+    for (const p of allProjects) console.error(`  --pid=${String(p._id)}  《${p.title}》`);
+    await mongoose.disconnect();
+    process.exit(1);
+  }
+  const pid = explicitPid || String(allProjects[0]._id);
+  // 按项目 ID 隔离断点进度与日志文件，严防多书互相跳过章节
+  PROGRESS_FILE = `/tmp/novel_sync_progress_${pid}.json`;
+  LOG_FILE = `/tmp/novel_sync_progress_${pid}.log`;
   const proj = await Project.findById(pid).lean();
+  if (!proj) throw new Error('未找到指定项目：' + pid);
   const projJson = { title: proj.title, era: proj.era || '', volume: proj.volume || '', logline: proj.logline || '' };
 
   const docs = await Chapter.find({ projectId: pid }).sort({ order: 1 }).lean();
@@ -138,7 +150,7 @@ async function main() {
       '只写正文里真实发生或明确交代的事，不推断后续、不编造；' +
       '新增人物只列本章首次出现、且不在「已有人物名单」里的人；' +
       '人物状态变化只列名单里确有、且本章发生了明确状态变化（如死亡、离场、身份改变）的人，name 必须与名单完全一致；' +
-      '事件 date 必须顺着时间锚点往后推，不得把年代写回开篇年份（如全书开篇天启二年，但本章已在崇祯元年，就写崇祯元年）；' +
+      '事件 date 必须顺着时间锚点往后推，严格使用本书当前朝代年号，不得把年代写回开篇年份或错用他朝年号；' +
       '只输出 JSON，不要解释。';
     const prompt =
       `【章节】${ch.title}\n` +
@@ -147,9 +159,9 @@ async function main() {
       (oldSummary ? `【本章现有摘要（仅供参考，可覆盖）】\n${oldSummary}\n\n` : '') +
       `【已有人物名单（新增人物必须不在此列；状态变化必须用这里的精确名字）】\n${charList || '（空）'}\n\n` +
       '请输出一个 JSON 对象（字段如下）：\n' +
-      '{"newCharacters":[{"name":"姓名","alias":"字号/别称(可空)","role":"身份/职业","camp":"阵营/归属","status":"在场","age":"年龄(数字或空)","appearance":"外貌/标志物(1句)","personality":"性格(1句)","relations":"人物关系(1句)","firstChapter":"首次出场(如 第3章 遗物)","tags":"标签(逗号分隔)","notes":"作者备注(剧情用途,1句)"}],' +
+      '{"newCharacters":[{"name":"姓名","alias":"字号/别称(可空)","role":"身份/职业","camp":"阵营/归属","status":"在场","age":"年龄(数字或空)","appearance":"外貌/标志物(1句)","personality":"性格(1句)","relations":"人物关系(1句)","firstChapter":"首次出场(如 第3章 标题)","tags":"标签(逗号分隔)","notes":"作者备注(剧情用途,1句)"}],' +
       '"characterUpdates":[{"name":"名单里的精确名字","status":"死亡|离场|在场(发生了状态变化才填)","role":"新身份(可选,可空)","relations":"新增关系(可选,可空)","notes":"状态变化备注(可选,可空)"}],' +
-      '"events":[{"date":"故事内时间（顺延时间锚点；如 崇祯元年 六月；正文未写年份就照锚点年号+本章月份写，不留空）","title":"事件标题(12-24字)","place":"地点(可空)","characters":"涉及人物(逗号分隔)","content":"一句话事件描述(30-80字)"}],' +
+      '"events":[{"date":"故事内时间（顺延时间锚点，严格使用本书朝代年号+月份，不留空）","title":"事件标题(12-24字)","place":"地点(可空)","characters":"涉及人物(逗号分隔)","content":"一句话事件描述(30-80字)"}],' +
       '"summary":"本章摘要(150-250字,反映本章实际写成的剧情:开场场景、核心事件与转折、收束,便于 AI 据此续写下一章)",' +
       '"outlineImpact":"本章剧情对总纲/后续章节的影响提示(30-80字,如 某人已死亡后续需调整、某伏笔已部分揭示;没有可写 无)"}\n' +
       '要求：newCharacters 只列本章首次出场的新人物（若没有给空数组 []）；characterUpdates 只列有明确状态变化的（若没有给空数组 []）；events 提取 1-3 条最重要的故事事件（若只有氛围没有明确事件可只给 1 条）；summary 必须完整、能撑起续写；只输出 JSON。';

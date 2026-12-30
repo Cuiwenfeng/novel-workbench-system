@@ -50,7 +50,7 @@ const AI_CLICHES = [
 // 现代违禁词（注意：“东印度公司/荷兰东印度公司”等史实专名允许，现代公司用法由 MODERN_COMPANY_RE 单独拦截）
 const MODERN_WORDS = [
   '集团', '股权', '股份制', 'CEO', 'CFO', 'COO', 'KPI', '现金流',
-  '资金链', '报表', '财报', '审计报告', '降维打击', '赢麻了', '破产清算',
+  '资金链', '流动性危机', '跨国企业', '报表', '财报', '审计报告', '降维打击', '赢麻了', '破产清算',
   '杠杆收购', '系统性风险', '底层逻辑', '赋能', '抓手', '闭环',
   '情绪价值', '割韭菜', '内卷', '画大饼', '下一秒',
 ];
@@ -120,10 +120,10 @@ export const STYLE_PRESETS = {
   ming_craft: {
     id: 'ming_craft',
     label: '本书招牌·烟火冷幽默',
-    desc: '硬核考据 × 冷幽默反差 × 晚明烟火白描（默认）',
+    desc: '硬核考据 × 冷幽默反差 × 写实烟火白描（默认）',
     prompt:
       '\n\n【本轮文风策略：本书招牌·烟火冷幽默】\n' +
-      '- 用精准动词 + 晚明烟火物件 + 接地气的土味比方写实推进；在硬核博弈与险局里穿插冷幽默反差与市井损话；对话占 28%—42%，句句带动作与潜台词。',
+      '- 用精准动词 + 贴合本书时代的烟火物件 + 接地气的土味比方写实推进；在硬核博弈与险局里穿插冷幽默反差与市井损话；对话占 28%—42%，句句带动作与潜台词。',
   },
   plainspoken: {
     id: 'plainspoken',
@@ -137,11 +137,11 @@ export const STYLE_PRESETS = {
   banter_rich: {
     id: 'banter_rich',
     label: '市井群像损话',
-    desc: '高密度鲜活群像互怼、底层小聪明与错位喜剧（适合酒肆/码头/讲价/收人章）',
+    desc: '高密度鲜活群像互怼、底层小聪明与错位喜剧（适合酒肆/码头/军营/讲价/收人章）',
     prompt:
       '\n\n【本轮文风策略：市井群像损话（强对话流）】\n' +
       '- 对话占比拉高至 38%—50%，每个小人物都要带着自己的小算盘、口头禅和占便宜动作抢戏；\n' +
-      '- 多写“嘴上嫌弃、手里算清”“明面赔笑、暗里下套”的错位交锋与晚明市井损话，彻底消灭呆板汇报感。',
+      '- 多写“嘴上嫌弃、手里算清”“明面赔笑、暗里下套”的错位交锋与市井损话，彻底消灭呆板汇报感。',
   },
   high_tension: {
     id: 'high_tension',
@@ -155,20 +155,20 @@ export const STYLE_PRESETS = {
   cool_payoff: {
     id: 'cool_payoff',
     label: '强爽点·花式反杀',
-    desc: '工艺造物 / 律法拍死 / 借刀做局 / 亲卫血性护短即时兑付，绝不憋屈、绝不套路化算账（番茄签约主力模式）',
+    desc: '按本书专属爽点轮换兑付（商战/工艺/治军/律法/护短即时落地），绝不憋屈、绝不套路化',
     prompt:
-      '\n\n【本轮文风策略：强爽点·花式反杀（v8.0 番茄爆款主力模式）】\n' +
-      '- 严禁憋屈忍气、严禁把已有兵有匠有货的主角写回无助酸书生、严禁只靠念账本翻盘！必须用具体可感的硬手段当场立威或拿到实利（精盐烈酒拍卖暴利、短弩黑火药罐破敌、高猛等辽东亲卫当场拔刀踹人护短、借律法/规矩反杀恶棍、放风做空让对手自己踩坑）；\n' +
-      '- 放大“先质疑/嘲讽 → 实物/实招/钢刀落地 → 旁观众人震服/对手当场破防 → 拿走实权或真金白银”的爆款爽感四拍，单章写足 3100—3800 字，让读者看得解气痛快！',
+      '\n\n【本轮文风策略：强爽点·花式反杀】\n' +
+      '- 严禁憋屈忍气、严禁把主角写回无助受气包、严禁只靠空口嘴炮或凭空变钱翻盘！必须按本书设定用具体可感的硬手段当场立威或拿到实利；\n' +
+      '- 放大“先质疑/嘲讽 → 实物/实招/武力落地 → 旁观众人震服/对手当场破防 → 拿走实权或真钱粮”的爆款爽感四拍，让读者看得解气痛快！',
   },
 };
 
 export function getStylePreset(id, style = null) {
   const preset = STYLE_PRESETS[id] || STYLE_PRESETS.ming_craft;
-  if (!style || style.preset === 'daming') return preset;
+  if (!style) return preset;
   const tone = style.tone || style.genre || '本书调性';
   const cool = (style.coolPoints || []).join(' / ') || '具体实利与局面推进';
-  const min = style.chapterWords || 2000;
+  const min = style.chapterWords || 2200;
   const max = (style.targetWords || 2800) + 400;
   if (preset.id === 'ming_craft') {
     return {
@@ -178,16 +178,13 @@ export function getStylePreset(id, style = null) {
         `- 用精准动词 + ${tone} + 接地气的土味比方写实推进；在硬核博弈与险局里穿插冷幽默反差与错位趣味；对话占 28%—42%，句句带动作与潜台词。`,
     };
   }
-  if (preset.id === 'banter_rich') {
-    return { ...preset, prompt: preset.prompt.replace(/晚明市井损话/g, '市井损话') };
-  }
   if (preset.id === 'cool_payoff') {
     return {
       ...preset,
       prompt:
         '\n\n【本轮文风策略：强爽点·花式反杀】\n' +
         `- 严禁憋屈忍气、严禁把主角写回无助受气包、严禁只靠嘴炮或凭空变钱翻盘！必须用具体可感的硬手段当场立威或拿到实利（${cool}）；\n` +
-        `- 放大「先质疑/嘲讽 → 实物/实招落地 → 旁观众人震服/对手当场破防 → 拿走实权或真金白银」的爆款爽感四拍，单章写足 ${min}—${max} 字。`,
+        `- 放大「先质疑/嘲讽 → 实物/实招落地 → 旁观众人震服/对手当场破防 → 拿走实权或真钱粮」的爆款爽感四拍，单章写足 ${min}—${max} 字。`,
     };
   }
   return preset;
@@ -534,7 +531,7 @@ function aiFlavorScan(text, sampleRuns) {
  *     四个维度各 25 分：开篇抓力 / 对白活力 / 烟火感官 / 章末活钩子
  * ================================================================ */
 const SENSORY_TOKEN_RE =
-  /(?:糙米|油灯|菜油|桐油|铜钱|碎银|纹银|算盘|算珠|朱砂|账簿|借契|当票|馒头|米粥|咸菜|烧酒|粗茶|瓦盆|门槛|青砖|泥汤|血水|汗味|咸腥|霉味|油花|烟袋|草鞋|棉袄|麻绳|石灰|木桩|官道|码头|船板|潮水|灯笼|火折子|铁镐|药篓|松烟|狼毫|青衫|蓑衣|柴刀|门板|窗纸|荷叶|烤鱼|精糖|精盐|白糖|玻璃|香皂|焦炭|高炉|铁水|鼓风|风箱|炭火|火药|硝石|硫磺|燧发|火铳|火炮|红夷炮|硝烟|战船|桅杆|船坞|龙骨|炮眼|棱堡|珊瑚|礁石|铁链|蒸汽|锅炉|铁砧|铁锤|热气|发烫|发苦|刺鼻|黏腻|沙哑|噗嗤|哗啦|啪嗒|咚咚|噼啪|咔哒|啐|踹|砸|拍|掀|攥|瞪|咧嘴|撇嘴|缩脖子|咽口唾沫|额角青筋)/g;
+  /(?:糙米|油灯|菜油|桐油|铜钱|贯钱|绢帛|碎银|纹银|算盘|算珠|朱砂|账簿|借契|当票|馒头|米粥|咸菜|烧酒|粗茶|瓦盆|门槛|青砖|泥汤|血水|汗味|咸腥|霉味|油花|烟袋|草鞋|棉袄|麻绳|石灰|木桩|官道|码头|船板|潮水|灯笼|火折子|铁镐|药篓|松烟|狼毫|青衫|蓑衣|柴刀|门板|窗纸|荷叶|烤鱼|精糖|精盐|白糖|玻璃|香皂|焦炭|高炉|铁水|鼓风|风箱|炭火|火药|硝石|硫磺|燧发|火铳|火炮|红夷炮|硝烟|战船|桅杆|船坞|龙骨|炮眼|棱堡|珊瑚|礁石|铁链|蒸汽|锅炉|铁砧|铁锤|铁甲|长矛|横刀|弓弦|战马|马蹄|鼓角|旌旗|军粮|米袋|盐块|木牌|坞堡|营帐|篝火|酒囊|泥墙|城垛|箭矢|铁锅|粥桶|热气|发烫|发苦|刺鼻|黏腻|沙哑|噗嗤|哗啦|啪嗒|咚咚|噼啪|咔哒|啐|踹|砸|拍|掀|攥|瞪|咧嘴|撇嘴|缩脖子|咽口唾沫|额角青筋)/g;
 
 const PASSIVE_END_RE = /(?:吹熄(?:了)?油灯|合衣(?:卧上|躺下)|躺回草垫|闭上眼|转身离去|背影消失|缓缓睡去|天边泛白)/;
 const ACTIVE_HOOK_RE = /[“"「？！]|(?:来不及|不对|出事|拦住|敲门|脚步声|火光|喊|笑|冷笑|刀|血|账|死|船|官|三日|明日|今夜|明早|盯住|攥紧|推门|掀开)/;
@@ -863,12 +860,16 @@ export function runDeterministicLint(text, opts = {}) {
     }
   }
 
-  // 明显年代错乱器物/人物检测（若已知章节年份则按年份判定；否则结合正文开篇年份判定，避开回忆旧事误报）
-  // 兼容调用方传 year 或 era（era 形如「天启二年（1622）…」时自动提取公元年份）
-  const eraYearM = String((opts && opts.era) || '').match(/(16[0-9]{2})/);
+  // 明显年代错乱器物/人物检测（优先使用本作专属 style.anachronismWatch，绝不跨书误用晚明禁忌表）
+  const eraYearM = String((opts && opts.era) || '').match(/(?:^|[^\d])([1-9]\d{2,3})(?:[^\d]|$)/);
   const yearNum = Number(opts && opts.year) || (eraYearM ? Number(eraYearM[1]) : 0);
   const headDateSample = src.slice(0, 300);
-  const watch = (opts && opts.style && opts.style.anachronismWatch) || (opts && opts.anachronismWatch) || ANACHRONISM_WATCH;
+  const watch =
+    opts && opts.style && Array.isArray(opts.style.anachronismWatch)
+      ? opts.style.anachronismWatch
+      : Array.isArray(opts && opts.anachronismWatch)
+        ? opts.anachronismWatch
+        : [];
   for (const rule of watch) {
     if (!src.includes(rule.token)) continue;
     const whenRe = typeof rule.when === 'string' ? new RegExp(rule.when) : rule.when;
@@ -1107,7 +1108,7 @@ export async function extractStateSnapshot({ project, ch, prevSnapshot, text, an
           (anchorText ? `\n【时间锚点（time 必须顺此往后推，带上年号/公元年份，不得写回开篇年份）】${anchorText}\n` : '') +
           `\n【本章正文】\n<<<正文开始>>>\n${clipped}\n<<<正文结束>>>\n\n` +
           '请输出本章结束时的最新 JSON 事实快照（严格精炼：总长控制在 1100 字内，characters 最多 6 人，其余数组各最多 6 条、每条不超过 30 字，否则会被截断）：\n' +
-          '{"time":"本章结束时的具体时间/时辰（按时间锚点写明年号或公元年份+月份，如 崇祯元年 八月初十 夜）","location":"主角结束时具体所在地点","cashOnHand":"主角当前明确手头银钱（没写清就标 未知）","debts":["仍未还清的债务及期限（已还清勿保留）"],"keyItems":["重要物件及当前在谁手里"],"assetsOrProgress":["据点/船队/工坊/兵力/工艺试错进展（无变化可留空数组）"],"characters":[{"name":"姓名","status":"在场|离场|死亡","location":"位置","injuries":"伤病或无（已痊愈填 无）","knows":"本章确认他知道的关键信息(20字内)","wants":"他此刻最急着要的事(20字内)"}],"openCommitments":["本章立下/未兑现的约定、期限或威胁"],"summaryDelta":"用1句话说清本章结束后局面比上一章变了什么"}',
+          '{"time":"本章结束时的具体时间/时辰（按时间锚点写明本书朝代年号或公元年份+月份/时辰）","location":"主角结束时具体所在地点","cashOnHand":"主角当前明确手头钱粮/银钱（严格按本书货币口径，没写清就标 未知）","debts":["仍未还清的债务及期限（已还清勿保留）"],"keyItems":["重要物件及当前在谁手里"],"assetsOrProgress":["据点/船队/军马/工坊/兵力/工艺试错进展（无变化可留空数组）"],"characters":[{"name":"姓名","status":"在场|离场|死亡","location":"位置","injuries":"伤病或无（已痊愈填 无）","knows":"本章确认他知道的关键信息(20字内)","wants":"他此刻最急着要的事(20字内)"}],"openCommitments":["本章立下/未兑现的约定、期限或威胁"],"summaryDelta":"用1句话说清本章结束后局面比上一章变了什么"}',
       },
     ],
     temperature: 0.15,
