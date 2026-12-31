@@ -778,6 +778,26 @@ export function formatAiFlavor(af) {
   return lines.join('\n');
 }
 
+// 从快照时间/日期文本解析公元年（兼容“广明元年（880年）十二月”“天启二年”“1622年”）
+const ERA_BASE_YEAR = { 天启: 1621, 崇祯: 1628, 康熙: 1662, 乾符: 874, 广明: 880, 中和: 881, 均平: 881, 万历: 1573, 洪武: 1368, 永乐: 1403 };
+export function parseYearFromDateText(s) {
+  const t = String(s == null ? '' : s);
+  if (!t.trim()) return 0;
+  const ad = t.match(/(\d{3,4})\s*年/);
+  if (ad) {
+    const y = Number(ad[1]);
+    if (y >= 600 && y <= 2200) return y;
+  }
+  for (const [era, base] of Object.entries(ERA_BASE_YEAR)) {
+    const m = t.match(new RegExp(era + '(元|[一二三四五六七八九十两\\d]+)年'));
+    if (m) {
+      const n = m[1] === '元' ? 1 : cnNumToInt(m[1]) || 1;
+      return base + n - 1;
+    }
+  }
+  return 0;
+}
+
 export function runDeterministicLint(text, opts = {}) {
   const src = String(text || '');
   const hits = [];
@@ -920,16 +940,27 @@ export function runDeterministicLint(text, opts = {}) {
       : Array.isArray(opts && opts.anachronismWatch)
         ? opts.anachronismWatch
         : [];
+  // 章节故事年份（2026-12-31 增）：按快照 time / dateText 解析出本章所处公元年，供 when 未命中开篇时的回退判定
+  const chapterYear = parseYearFromDateText(opts && (opts.chapterDate || opts.dateText || opts.storyDate));
   for (const rule of watch) {
     if (!rule || !rule.token || !src.includes(rule.token)) continue;
     const whenRe = typeof rule.when === 'string' ? new RegExp(rule.when) : rule.when;
     const hasMax = Number(rule.maxYear || 0) > 0;
-    // 触发规则（2026-12-31 修）：① 有 when 的规则只按“开篇时间窗”判定（未命中不误杀）；
-    // ② 无 when 但有 maxYear 的按作品起始年份判定（≤ maxYear 即禁用）；③ 既无 when 也无 maxYear 的视为全书无条件禁用词
+    // 触发规则（2026-12-31 修 + 当日补回退）：
+    // ① 有 when：先看开篇 300 字时间窗，命中即触发；
+    //    未命中但能从 stateSnapshot.time 解析出本章年份时，按 maxYear >= 本章年份 判定（回退，避免开头不写年号的章节漏报）；
+    //    两者都拿不到时间则不触发，防止把“登基后才用的年号”按全书起始年误杀。
+    // ② 无 when 但有 maxYear：按本章年份（拿不到用作品起始年）判定；③ 两者皆无 = 全书无条件禁用词。
     let triggered = false;
-    if (whenRe) triggered = !!whenRe.test(headDateSample);
-    else if (hasMax) triggered = yearNum ? Number(rule.maxYear) >= yearNum : true;
-    else triggered = true;
+    if (whenRe) {
+      if (whenRe.test(headDateSample)) triggered = true;
+      else if (chapterYear && hasMax) triggered = Number(rule.maxYear) >= chapterYear;
+    } else if (hasMax) {
+      const y = chapterYear || yearNum;
+      triggered = y ? Number(rule.maxYear) >= y : true;
+    } else {
+      triggered = true;
+    }
     if (triggered) {
       hits.push({ type: 'anachronism', severity: rule.severity || 'high', token: rule.token, count: 1, msg: rule.msg });
     }
@@ -1059,12 +1090,6 @@ export async function reviewChapterDraft({ project, ch, writeContext, plan, draf
     '- score（逻辑与成稿品质 0-100）：有明显前后矛盾、算错数字、瞬移、权限串台或答非所问，标 high 且 score ≤ 74。\n' +
     '- aiScore（活人感 0-100）：≥88 像真人手写（无碎片回车体、无旁白自问自答、无捧哏乒乓球问答、无PPT汇报、无文艺金句收尾、无章末无谓叹气/心理独白）；74-87 有AI感；<74 明显AI腔。\n' +
     '- engagementScore（阅读趣味与翻页欲 0-100）：≥85 好看抓人（开篇3句入戏、人物各有私心有拉扯、对白带刺带乐子、烟火足、章末活钩子让人想点下一章）；70-84 偏平；<70 枯燥像流水账。\n\n' +
-    '【必查五件事（2026-12-31 硬伤复盘加码，命中一律写进 issues）】\n' +
-    'A. 算术/资源账（type=arithmetic）：凡出现「产量×出率 / 单价×数量 / 人数×月饷 / 累计发放月数 / 分成比例 / 库存耗用（硝硫、轰天雷、箭矢、粮草、银钱等）」必须现场列式验算，并核对「原料总量=已耗+库存」「产出×出率=自用+外销/结余」「新余额=上章余额±本章进出」；算不平、库存凭空增大、支出无来源，标 high。\n' +
-    'B. 跨章复述（type=copy_repeat）：与写作包上章原文或前文整段照抄（榜文、告示、契约、账单、系统面板、标志性台词，连续≥18字）→ 标 high，改成一句概述。\n' +
-    'C. 相对/累计时间（type=continuity）：「X月前 / 去年 / 累计X个月 / 连发X个月」必须用写作包故事日期与事件发生章反推核对；同一支军队的欠饷月数不得前后打架。\n' +
-    'D. 系统/金手指越界（type=system_breach）：出现本书未设定过的系统模块（商城、积分、抽奖、签到等）或与前文系统规则矛盾 → 标 high。\n' +
-    'E. 史实细节（type=anachronism）：人物籍贯、官职、年份、亲属关系与器物（如唐末中原无棉甲棉被）须符合本书史实基线，硬编史实标 high 并给替换。\n\n' +
     '请严格审校后输出 JSON：\n' +
     '{"score":0到100的整数,' +
     '"aiScore":0到100的整数,' +

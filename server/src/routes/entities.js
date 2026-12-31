@@ -183,7 +183,12 @@ router.patch(
           .filter((d) => String(d.content || '').trim())
           .map((d) => ({ order: d.order, title: d.title || '', content: d.content || '' }));
         const style = await getProjectStyle(project._id, project);
-        const lint = runDeterministicLint(doc.content, { era: project.era, style, prevTexts });
+        const lint = runDeterministicLint(doc.content, {
+          era: project.era,
+          style,
+          prevTexts,
+          chapterDate: doc.stateSnapshot && doc.stateSnapshot.time,
+        });
         lintWarnings = {
           highCount: lint.highCount,
           medCount: lint.medCount,

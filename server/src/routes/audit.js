@@ -45,8 +45,18 @@ router.get(
         totalWrittenWords += wc;
         if (hasSnapshot) snapshotCount++;
       }
-      const lint = hasContent ? runDeterministicLint(text, { era: p.era, style: st }) : null;
+      const lint = hasContent
+        ? runDeterministicLint(text, {
+            era: p.era,
+            style: st,
+            chapterDate: (c.stateSnapshot && c.stateSnapshot.time) || '',
+          })
+        : null;
       if (lint && lint.highCount === 0 && lint.medCount === 0) lintCleanCount++;
+      // 文风类 med（长句/模板词）与内容类 med 分开统计：旧书文风习惯不应把健康分一票扣死（2026-12-31）
+      const medHits = lint ? lint.hits.filter((h) => h.severity === 'med') : [];
+      const styleMed = medHits.filter((h) => h.type === 'style' || h.type === 'ai_flavor').length;
+      const contentMed = medHits.length - styleMed;
 
       const minOk = Math.max(1200, st.chapterWords - 600);
       const maxOk = st.targetWords + 600;
@@ -66,6 +76,8 @@ router.get(
         hasSnapshot,
         lintHigh: lint ? lint.highCount : 0,
         lintMed: lint ? lint.medCount : 0,
+        lintMedContent: contentMed,
+        lintMedStyle: styleMed,
         lintLow: lint ? lint.hits.filter((h) => h.severity === 'low').length : 0,
         topHits: lint ? lint.hits.slice(0, 4).map((h) => ({ severity: h.severity, type: h.type, msg: h.msg })) : [],
       };
@@ -185,11 +197,14 @@ router.get(
     let healthScore = 100;
     const totalLintHigh = chapterReports.reduce((s, c) => s + c.lintHigh, 0);
     const totalLintMed = chapterReports.reduce((s, c) => s + c.lintMed, 0);
+    const totalLintMedContent = chapterReports.reduce((s, c) => s + (c.lintMedContent || 0), 0);
+    const totalLintMedStyle = chapterReports.reduce((s, c) => s + (c.lintMedStyle || 0), 0);
     const overdueFs = foreshadowAlerts.filter((f) => f.level === 'overdue').length;
     const rateConflict = arithmeticWarnings.length > 0 ? 1 : 0;
     const denom = Math.max(10, writtenChapters.length);
     healthScore -= Math.min(35, Math.round((totalLintHigh / denom) * 80));
-    healthScore -= Math.min(18, Math.round((totalLintMed / denom) * 25));
+    healthScore -= Math.min(18, Math.round((totalLintMedContent / denom) * 25));
+    healthScore -= Math.min(4, Math.round((totalLintMedStyle / denom) * 6)); // 长句/模板词等文风 med 只小幅扣分
     healthScore -= Math.min(18, overdueFs * 6);
     healthScore -= rateConflict * 10;
     if (writtenChapters.length) {
@@ -221,6 +236,8 @@ router.get(
         miaCharacterCount: characterAlerts.filter((c) => c.mia).length,
         crossRepeatCount: bookLint.summary.crossRepeatCount,
         longSentenceCount: bookLint.summary.longSentenceCount,
+        totalLintMedContent,
+        totalLintMedStyle,
       },
       chapters: chapterReports,
       foreshadowAlerts,
