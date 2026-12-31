@@ -244,6 +244,7 @@ aiProjectRouter.post(
     const st = getProjectStyleCache(p._id);
     const defaultWords = task === 'fromSummary' ? st.targetWords : 1200;
     const targetWords = Math.min(6000, Math.max(task === 'fromSummary' ? st.chapterWords : 200, Number(body.targetWords) || defaultWords));
+    const hardMaxWords = task === 'fromSummary' ? Math.max(targetWords + 300, Math.round(targetWords * 1.2)) : 0;
     // 写作节奏模式：twoPart（推荐，两幕连贯大戏）/ singlePass（一气呵成单遍）/ scenes（精细4场）
     const writeMode =
       body.singlePass === true || body.writeMode === 'singlePass'
@@ -277,28 +278,28 @@ aiProjectRouter.post(
         `<<<正文开始>>>\n${tail || '（空）'}\n<<<正文结束>>>\n` +
         (ch && (ch.outline || ch.summary) ? `\n本章细纲：\n${ch.outline || ch.summary}\n` : '') +
         (writingPlan ? `\n本章戏剧脚本（已完成部分绝不重复）：\n${writingPlan}\n` : '') +
-        `\n【续写要点】紧接上文物理位置、时辰与人物已知信息，把当前一幕的对抗与拉扯演透；对话要有晚明市井腔调、人情世故与潜台词，严禁写成三五个字的“电报体”干瘪问答，也不要为了避 AI 味而砍掉主角的心理盘算与情绪张力；结尾停在具体动作、异变或带刺短话上。\n` +
+        `\n【续写要点】紧接上文物理位置、时辰与人物已知信息，把当前一幕的对抗与拉扯演透；对话要有贴合本书时代的市井腔调、人情世故与潜台词，严禁写成三五个字的“电报体”干瘪问答，也不要为了避 AI 味而砍掉主角的心理盘算与情绪张力；字数严格控制在 ${targetWords} 字左右（不超过 ${Math.round(targetWords * 1.25)} 字），结尾停在具体动作、异变或带刺短话上。\n` +
         `直接输出纯小说正文，段间空行，不要标题、编号或 Markdown。` +
         (instruction ? `\n作者额外要求（最高优先级）：${instruction}` : '');
       temperature = 0.88;
-      maxTokens = Math.min(8192, Math.max(2600, Math.round(targetWords * 2.2)));
+      maxTokens = Math.min(4800, Math.max(1000, Math.round(targetWords * 1.25) + 200));
     } else if (task === 'fromSummary') {
       const hasDraft = !!content.trim();
       const minWords = Math.max(st.chapterWords, targetWords - 150);
-      const maxWords = targetWords + 350;
+      const maxWords = hardMaxWords;
       const draftBlock = hasDraft
-        ? `\n本章当前已有正文草稿（共 ${countWords(content)} 字，保留其中合理桥段与硬事实，在此基础上脱去 AI 腔、强化博弈与现场感，扩写完善成完整一章；长稿按头尾节选，章末内容必须保留）：\n<<<已有草稿开始>>>\n${clipHeadTail(content, 12000, 0.35)}\n<<<已有草稿结束>>>\n`
+        ? `\n本章当前已有正文草稿（共 ${countWords(content)} 字，保留其中合理桥段与硬事实，在此基础上脱去 AI 腔、强化博弈与现场感，完善成完整一章；长稿按头尾节选，章末内容必须保留）：\n<<<已有草稿开始>>>\n${clipHeadTail(content, 12000, 0.35)}\n<<<已有草稿结束>>>\n`
         : '';
       taskBlock =
-        `【任务：一气呵成写完整章（目标：${minWords}—${maxWords} 汉字）】\n` +
+        `【任务：一气呵成写完整章（目标：${minWords}—${targetWords + 200} 汉字，硬上限严禁超过 ${maxWords} 字）】\n` +
         `章节：${ch ? ch.title : '（未指定）'}\n` +
         `本章细纲：\n${(ch && (ch.outline || ch.summary)) || '（无细纲，请严格按章节写作包里的上一章结尾与下一章边界推进本章）'}\n` +
         (writingPlan ? `\n本章戏剧脚本（按开篇第一拍、两幕核心交锋与章末活钩子展开）：\n${writingPlan}\n` : '') +
         draftBlock +
-        `\n【成稿要点】按系统设定与当前所选文风策略执行：前三句直接入戏；把冲突、人物私心、晚明市井腔调与主角心理盘算写活写透，严禁写成三五个字的“电报体”哑巴对白，也严禁让反派无故递把柄或莫名退缩；参考写作包「文风标杆切片」的节奏手感（绝不照抄其句子与人名）；停在细纲预定的收束点，不提前跨入下一章。直接输出纯小说正文，段间空行，不要标题、序号、分隔线或 Markdown。` +
+        `\n【成稿要点】按系统设定与当前所选文风策略执行：前三句直接入戏；把冲突、人物私心、贴合本书时代的市井腔调与主角心理盘算写活写透，严禁写成三五个字的“电报体”哑巴对白，也严禁让反派无故递把柄或莫名退缩；严格控字数，宁可节奏干脆精炼，绝不注水或突破 ${maxWords} 字上限；参考写作包「文风标杆切片」的节奏手感（绝不照抄其句子与人名）；停在细纲预定的收束点，不提前跨入下一章。直接输出纯小说正文，段间空行，不要标题、序号、分隔线或 Markdown。` +
         (instruction ? `\n\n【作者特别要求（最高优先级，务必落实）】\n${instruction}` : '');
       temperature = 0.88;
-      maxTokens = Math.min(8192, Math.max(5800, Math.round(targetWords * 2.4)));
+      maxTokens = Math.min(6000, Math.max(1800, Math.round(maxWords * 1.15) + 200));
     } else if (task === 'dramatize') {
       const src = selection || content;
       if (!src.trim()) throw new HttpError(400, '没有可精修的正文：请先在写作台写一些内容');
@@ -372,9 +373,10 @@ aiProjectRouter.post(
     const writeCtxForReview = useFull ? renderPackText(builtPack) : ctx;
 
     // 通用收尾：代码硬校验 + 一次低温度审稿门禁 + 必要时最多一轮外科修稿（避免连续两轮整章重写把文气磨平）
+    const lintOpts = { era: p.era, style: getProjectStyleCache(p._id), targetWords, maxWords: hardMaxWords };
     async function finalizeWithGate(rawText, usageAcc) {
       let text = String(rawText || '').trim();
-      const lintBefore = runDeterministicLint(text, { era: p.era, style: getProjectStyleCache(p._id) });
+      const lintBefore = runDeterministicLint(text, lintOpts);
       let aiFlavor = text ? detectAiFlavor(text, styleProfile) : null;
       let engagement = text ? detectEngagement(text) : null;
       let repaired = false;
@@ -397,7 +399,14 @@ aiProjectRouter.post(
           for (const k of ['prompt_tokens', 'completion_tokens', 'total_tokens']) usageAcc[k] += Number(review.usage[k] || 0);
         }
         if (!review.passed) {
-          const rep = await repairDraft({ project: p.toJSON(), draft: text, review, writeContext: writeCtxForReview });
+          const rep = await repairDraft({
+            project: p.toJSON(),
+            draft: text,
+            review,
+            writeContext: writeCtxForReview,
+            targetWords,
+            maxWords: hardMaxWords,
+          });
           if (rep.usage) {
             for (const k of ['prompt_tokens', 'completion_tokens', 'total_tokens']) usageAcc[k] += Number(rep.usage[k] || 0);
           }
@@ -438,10 +447,14 @@ aiProjectRouter.post(
       let lastBridge = null;
       const bridges = [];
       for (let i = loopStart; i < loopEnd; i++) {
-        const goal = Math.round(targetWords * weights[i]);
-        const lo = Math.max(400, goal - 140);
-        const hi = goal + 180;
         const soFar = parts.join('\n\n');
+        const writtenSoFar = hadPrior ? 0 : countWords(soFar);
+        const remWeightSum = weights.slice(i).reduce((a, b) => a + b, 0) || 1;
+        const remBudget = Math.max(450, targetWords - writtenSoFar);
+        const goal = Math.round(remBudget * (weights[i] / remWeightSum));
+        const lo = Math.max(380, goal - 140);
+        const hi = Math.max(lo + 160, goal + 120);
+        const sceneHardCap = hi + 100;
         const isFirst = i === 0;
         const isLast = i === sceneCount - 1;
         if (soFar && !lastBridge) {
@@ -468,11 +481,11 @@ aiProjectRouter.post(
           (soFar
             ? `\n本章已写正文（已写 ${countWords(soFar)} 字；必须紧接最后一句无缝往下写，严禁重复、概括或回头重启已写场景）：\n<<<已写正文开始>>>\n${soFar}\n<<<已写正文结束>>>\n`
             : `\n（本章尚未落笔，从第一句直接开写。）\n`) +
-          `\n【本段写作要点（目标 ${lo}—${hi} 字）】\n` +
+          `\n【本段写作要点（严格控字数：本段 ${lo}—${hi} 字，硬上限 ${sceneHardCap} 字；整章目标约 ${targetWords} 字、严禁超过 ${hardMaxWords} 字）】\n` +
           (isFirst
             ? `1. **前三句自然入戏**：从人物动作、反常物件、局势推进或带刺对白切入（严禁用“咚！”“啪！”“砰！”“咣当！”“哗啦！”等拟声词/声音开头，也不要每章机械报“几月几日”，保证大时间与季节连贯即可）。\n`
             : `1. **无缝衔接、陡然加压**：紧接上段交接卡的物理位置、物件与最后一句往下推，严禁重写开场或重复已禁止的动作。\n`) +
-          `2. **演透本幕博弈**：遵循系统文风策略与避坑规则，写活人物私心、现场感与有来有回的拉扯；硬事实（时间/地点/金额/已知信息）严格对齐细纲、交接卡与写作包。\n` +
+          `2. **精炼演透本幕博弈**：遵循系统文风策略与避坑规则，写活人物私心、现场感与有来有回的拉扯；硬事实（时间/地点/金额/已知信息）严格对齐细纲、交接卡与写作包；行文紧凑干脆，严禁注水拖长突破 ${sceneHardCap} 字上限。\n` +
           (isLast
             ? `3. **章末活钩子**：落在本章细纲预定的收束点（突发异变、露馅危机、对峙画面或带刺短话），事件落定即收，不跨入下一章。\n`
             : `3. **中场留势**：停在冲突升级点、意外消息或反常细节上，把后半幕高潮留给下一段，绝不提前收全章。\n`) +
@@ -487,7 +500,7 @@ aiProjectRouter.post(
           temperature: 0.88,
           frequencyPenalty: 0.12,
           presencePenalty: 0.1,
-          maxTokens: Math.min(4800, Math.max(1200, Math.round(goal * 1.75) + 200)),
+          maxTokens: Math.min(3600, Math.max(700, Math.round(sceneHardCap * 1.08) + 120)),
           timeoutMs: 240000,
         });
         const text = String(out.content || '').trim();

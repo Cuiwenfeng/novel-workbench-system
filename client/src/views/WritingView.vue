@@ -157,7 +157,7 @@ async function restoreRevision() {
       c.outline = res.item.outline || '';
       c.summary = res.item.summary || '';
       c.updatedAt = res.item.updatedAt;
-      lastSaved = { id: c.id, content: c.content, title: c.title, outline: c.outline, summary: c.summary };
+      syncLastSaved(c);
     }
     store.toast(`已回滚到「${rev.selected.label}」（原稿已自动备份）`);
     await loadRevisionList();
@@ -255,35 +255,49 @@ async function undoLastAiEdit() {
   store.toast(`已撤回「${snap.label}」`);
 }
 
-/* ---------- 自动保存：500ms 防抖 + 串行队列 + 循环吸收最新输入 ---------- */
-let saveTimer = null;
+/* ---------- 保存控制：仅手动保存（按钮 / ⌘S）或切换章节 / 页面 / 作品时自动保存 ---------- */
 let savePromise = null;
-let lastSaved = { id: null, content: '', title: '', outline: '', summary: '' };
+const saving = ref(false);
+const lastSaved = reactive({ id: null, content: '', title: '', outline: '', summary: '' });
+
+function syncLastSaved(c) {
+  if (!c || !c.id) {
+    lastSaved.id = null;
+    lastSaved.content = '';
+    lastSaved.title = '';
+    lastSaved.outline = '';
+    lastSaved.summary = '';
+    return;
+  }
+  lastSaved.id = c.id;
+  lastSaved.content = c.content || '';
+  lastSaved.title = c.title || '';
+  lastSaved.outline = c.outline || '';
+  lastSaved.summary = c.summary || '';
+  store.saveLabel = '已保存';
+}
 
 function isDirty(c) {
   return (
     !!c &&
     (lastSaved.id !== c.id ||
-      lastSaved.content !== c.content ||
-      lastSaved.title !== c.title ||
-      lastSaved.outline !== c.outline ||
-      lastSaved.summary !== c.summary)
+      lastSaved.content !== (c.content || '') ||
+      lastSaved.title !== (c.title || '') ||
+      lastSaved.outline !== (c.outline || '') ||
+      lastSaved.summary !== (c.summary || ''))
   );
 }
 
-function schedule(delay = 500) {
-  clearTimeout(saveTimer);
-  store.saveLabel = '有未保存修改…';
-  saveTimer = setTimeout(() => {
-    flush();
-  }, delay);
+const dirty = computed(() => isDirty(ch.value));
+
+function markDirty() {
+  store.saveLabel = isDirty(ch.value) ? '未保存（⌘S 保存）' : '已保存';
 }
 
 function flush() {
-  clearTimeout(saveTimer);
   if (savePromise) return savePromise;
   const c = ch.value;
-  if (!c || !c.id) return Promise.resolve();
+  if (!c || !c.id) return Promise.resolve(true);
   savePromise = runSave(c).finally(() => {
     savePromise = null;
   });
@@ -291,43 +305,65 @@ function flush() {
 }
 
 async function runSave(c) {
+  saving.value = true;
   store.saveLabel = '保存中…';
   try {
     let guard = 0;
     while (guard++ < 20) {
-      const sent = { id: c.id, content: c.content, title: c.title, outline: c.outline, summary: c.summary };
+      const sent = { id: c.id, content: c.content || '', title: c.title || '', outline: c.outline || '', summary: c.summary || '' };
       const res = await api.patch(`/projects/${store.currentId}/chapters/${c.id}`, {
         content: sent.content,
         title: sent.title || '新章节',
         outline: sent.outline,
         summary: sent.summary,
+        baseUpdatedAt: c.updatedAt || '',
       });
-      lastSaved = { ...sent, title: res.item.title };
+      lastSaved.id = sent.id;
+      lastSaved.content = sent.content;
+      lastSaved.title = res.item.title;
+      lastSaved.outline = sent.outline;
+      lastSaved.summary = sent.summary;
       if (store.activeChapterId === c.id) {
         c.wordCount = res.item.wordCount;
         c.updatedAt = res.item.updatedAt;
         if (res.dailyLog) store.project.dailyLog = res.dailyLog;
       }
-      if (c.content === sent.content && c.title === sent.title && c.outline === sent.outline && c.summary === sent.summary) break;
+      if ((c.content || '') === sent.content && (c.title || '') === sent.title && (c.outline || '') === sent.outline && (c.summary || '') === sent.summary) break;
     }
-    store.saveLabel = '已自动保存 ' + timeStr();
+    store.saveLabel = '已保存 ' + timeStr();
+    return true;
   } catch (e) {
     store.saveLabel = '保存失败，请检查后端服务';
     store.toast('保存失败：' + e.message, 'err');
+    return false;
+  } finally {
+    saving.value = false;
   }
 }
 
 async function flushNow() {
-  clearTimeout(saveTimer);
   if (savePromise) await savePromise;
   const c = ch.value;
-  if (c && isDirty(c)) await flush();
+  if (c && isDirty(c)) return await flush();
+  return true;
+}
+
+async function manualSave() {
+  const c = ch.value;
+  if (!c || !c.id) return;
+  if (!isDirty(c)) {
+    store.saveLabel = '已保存';
+    store.toast('已是最新，无需保存');
+    return;
+  }
+  const ok = await flushNow();
+  if (ok) store.toast('已保存');
 }
 
 /* ---------- 输入处理 ---------- */
 function onBodyChange(v) {
   const c = ch.value;
-  if (!c) return;
+  if (!c || v === (c.content || '')) return;
   const oldWc = countWords(c.content);
   c.content = v;
   const newWc = countWords(c.content);
@@ -337,28 +373,28 @@ function onBodyChange(v) {
   const log = { ...(store.project.dailyLog || {}) };
   log[k] = Math.max(0, (Number(log[k]) || 0) + (newWc - oldWc));
   store.project.dailyLog = log;
-  schedule();
+  markDirty();
 }
 
 function onTitleInput(e) {
   const c = ch.value;
   if (!c) return;
   c.title = e.target.value;
-  schedule();
+  markDirty();
 }
 
 function onOutlineInput(e) {
   const c = ch.value;
   if (!c) return;
   c.outline = e.target.value;
-  schedule();
+  markDirty();
 }
 
 function onSummaryInput(e) {
   const c = ch.value;
   if (!c) return;
   c.summary = e.target.value;
-  schedule();
+  markDirty();
 }
 
 async function onStatusChange(e) {
@@ -368,8 +404,9 @@ async function onStatusChange(e) {
   const status = e.target.value;
   c.status = status;
   try {
-    await api.patch(`/projects/${store.currentId}/chapters/${c.id}`, { status });
-    store.saveLabel = '已自动保存 ' + timeStr();
+    const res = await api.patch(`/projects/${store.currentId}/chapters/${c.id}`, { status });
+    if (res && res.item && res.item.updatedAt) c.updatedAt = res.item.updatedAt;
+    store.saveLabel = isDirty(c) ? '未保存（⌘S 保存）' : '已保存 ' + timeStr();
     if (status === '定稿') {
       store.toast('已定稿，正在同步本章（人物库 / 时间线 / 摘要）…');
       syncChapter(true);
@@ -408,11 +445,32 @@ function goContext() {
 }
 
 /* ---------- AI 助手（DeepSeek） ---------- */
-const AI_TASKS = [
-  { k: 'fromSummary', label: '✦ 一键生成全文', hint: '自动按本书写作风格与细纲生成分镜脚本，一气呵成写出完整章节并自动审稿修稿', words: 2800, presets: [2400, 2800, 3200] },
-  { k: 'dramatize', label: '🔥 去AI精修', hint: '保留情节与数字，彻底清除 AI 咆哮体感叹号与套话、修正称呼现代词、救活对白与节奏', words: 0, presets: [] },
-  { k: 'continue', label: '✦ 续写', hint: '承接当前正文继续往下演透下一幕大戏', words: 1200, presets: [1200, 2000, 2800] },
-];
+const styleWords = reactive({ chapterWords: 2000, targetWords: 2400, loadedPid: '' });
+async function loadProjectStyleWords(force = false) {
+  const pid = store.currentId;
+  if (!pid || (!force && styleWords.loadedPid === pid)) return;
+  try {
+    const s = await api.get(`/projects/${pid}/style`);
+    styleWords.chapterWords = Number(s.chapterWords) || 2000;
+    styleWords.targetWords = Number(s.targetWords) || 2400;
+    styleWords.loadedPid = pid;
+    if (ai.task === 'fromSummary') ai.targetWords = styleWords.targetWords;
+  } catch {
+    /* ignore */
+  }
+}
+
+const AI_TASKS = computed(() => {
+  const minW = styleWords.chapterWords || 2000;
+  const tgtW = styleWords.targetWords || 2400;
+  const hiW = Math.max(tgtW + 400, Math.round((tgtW * 1.25) / 100) * 100);
+  const fullPresets = [...new Set([minW, tgtW, hiW])].sort((a, b) => a - b);
+  return [
+    { k: 'fromSummary', label: '✦ 一键生成全文', hint: `自动按本书写作风格（目标 ${tgtW} 字 / 最低 ${minW} 字）与细纲生成分镜并写出完整章节`, words: tgtW, presets: fullPresets },
+    { k: 'dramatize', label: '🔥 去AI精修', hint: '保留情节与数字，彻底清除 AI 咆哮体感叹号与套话、修正称呼现代词、救活对白与节奏', words: 0, presets: [] },
+    { k: 'continue', label: '✦ 续写', hint: '承接当前正文继续往下演透下一幕大戏', words: 1200, presets: [1200, minW, tgtW].filter((v, i, arr) => arr.indexOf(v) === i).sort((a, b) => a - b) },
+  ];
+});
 const ai = reactive({
   open: false,
   task: 'fromSummary',
@@ -426,7 +484,7 @@ const ai = reactive({
   result: '',
   error: '',
   meta: '',
-  targetWords: 2800,
+  targetWords: 2400,
   // 戏台排演参数与挂接脚本
   rehearseOpponent: '',
   rehearseConflict: '',
@@ -572,11 +630,11 @@ async function saveCharacter() {
   }
 }
 
-const activeAiTask = computed(() => AI_TASKS.find((x) => x.k === ai.task) || AI_TASKS[0]);
+const activeAiTask = computed(() => AI_TASKS.value.find((x) => x.k === ai.task) || AI_TASKS.value[0]);
 
 function selectAiTask(k) {
   ai.task = k;
-  const t = AI_TASKS.find((x) => x.k === k);
+  const t = AI_TASKS.value.find((x) => x.k === k);
   ai.targetWords = t ? t.words : 0;
   ai.result = '';
   ai.error = '';
@@ -601,6 +659,7 @@ async function loadChapterPlan(force = false) {
       chapterId: c.id,
       force,
       withLibrary: ai.withLibrary,
+      targetWords: ai.targetWords || styleWords.targetWords || 2400,
       instruction: force ? ai.instruction.trim() : '',
     });
     if (mySeq !== planSeq) return;
@@ -623,7 +682,8 @@ async function saveEditedPlan() {
   if (val === String(c.writingPlan || '').trim()) return;
   c.writingPlan = val;
   try {
-    await api.patch(`/projects/${store.currentId}/chapters/${c.id}`, { writingPlan: val });
+    const res = await api.patch(`/projects/${store.currentId}/chapters/${c.id}`, { writingPlan: val });
+    if (res && res.item && res.item.updatedAt) c.updatedAt = res.item.updatedAt;
   } catch (e) {
     /* 静默失败，点击生成正文时还会把最新 writingPlan 一起提交 */
   }
@@ -631,6 +691,7 @@ async function saveEditedPlan() {
 
 function openAi() {
   if (!ch.value) return;
+  loadProjectStyleWords(true);
   const c = ch.value;
   ai.result = '';
   ai.error = '';
@@ -726,7 +787,7 @@ async function runAi(rehearseRefine = false) {
         chapterId: c.id,
         force: false,
         withLibrary: false,
-        targetWords: ai.targetWords || 2800,
+        targetWords: ai.targetWords || styleWords.targetWords || 2400,
         instruction: ai.instruction.trim(),
       });
       ai.plan = planRes.plan || '';
@@ -750,7 +811,7 @@ async function runAi(rehearseRefine = false) {
       stylePreset: 'ming_craft',
       instruction: ai.instruction.trim(),
       writingPlan: ai.plan.trim(),
-      targetWords: ai.targetWords || (ai.task === 'fromSummary' ? 2800 : 1200),
+      targetWords: ai.targetWords || (ai.task === 'fromSummary' ? styleWords.targetWords || 2400 : 1200),
       withLibrary: false,
       autoReview: ai.autoReview,
     });
@@ -784,7 +845,7 @@ function writeWithRehearsal() {
   if (!ai.result.trim()) return;
   ai.rehearsalScript = ai.result.trim();
   ai.task = 'fromSummary';
-  ai.targetWords = 2800;
+  ai.targetWords = styleWords.targetWords || 2400;
   ai.instruction = '';
   store.toast('已挂接排演对手戏，正在融合火花生成完整章节…');
   runAi(false);
@@ -1059,6 +1120,7 @@ function toggleDiscuss() {
 watch(
   () => ch.value && ch.value.id,
   (id) => {
+    syncLastSaved(ch.value);
     stopDiscuss();
     discuss.sending = false;
     discuss.selection = '';
@@ -1076,7 +1138,8 @@ watch(
       discuss.messages = [];
       discuss.loadedChapterId = null;
     }
-  }
+  },
+  { immediate: true }
 );
 
 function onEditorSelect() {
@@ -1524,7 +1587,8 @@ async function saveSnapEdits() {
   if (!hasAny) return;
   memDock.snapSaving = true;
   try {
-    await api.patch(`/projects/${store.currentId}/chapters/${c.id}`, { stateSnapshot: next });
+    const res = await api.patch(`/projects/${store.currentId}/chapters/${c.id}`, { stateSnapshot: next });
+    if (res && res.item && res.item.updatedAt) c.updatedAt = res.item.updatedAt;
     c.stateSnapshot = next;
   } catch (e) {
     store.toast('保存事实快照失败：' + (e.message || '未知错误'), 'err');
@@ -1637,7 +1701,7 @@ function onKeydown(e) {
   }
   if ((e.metaKey || e.ctrlKey) && String(e.key).toLowerCase() === 's') {
     e.preventDefault();
-    flushNow().then(() => store.toast('已保存'));
+    manualSave();
   }
 }
 function onBeforeUnload() {
@@ -1647,9 +1711,16 @@ function onBeforeUnload() {
 
 onMounted(() => {
   store.flushHook = flushNow;
+  loadProjectStyleWords(true);
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('beforeunload', onBeforeUnload);
 });
+watch(
+  () => store.currentId,
+  () => {
+    loadProjectStyleWords(true);
+  }
+);
 onBeforeUnmount(() => {
   stopDiscuss();
   if (store.flushHook === flushNow) store.flushHook = null;
@@ -1713,6 +1784,15 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
           <select class="editor-select" :value="ch.status" title="写作状态" @change="onStatusChange">
             <option v-for="s in ['大纲', '草稿', '修订', '定稿']" :key="s" :value="s">{{ s }}</option>
           </select>
+          <button
+            class="btn btn-sm"
+            :class="{ 'btn-neon': dirty }"
+            :disabled="saving"
+            title="保存当前章节（⌘/Ctrl+S）"
+            @click="manualSave"
+          >
+            {{ saving ? '保存中…' : dirty ? '● 保存' : '保存' }}
+          </button>
           <button v-if="canUndo" class="btn btn-sm btn-undo" title="撤回上一次 AI 对正文或摘要的修改" @click="undoLastAiEdit">
             ↶ 撤回
           </button>
@@ -2370,6 +2450,17 @@ const dotClass = (s) => ({ 大纲: 'st-outline', 草稿: 'st-draft', 修订: 'st
               >
                 {{ w }} 字
               </button>
+              <input
+                v-model.number="ai.targetWords"
+                type="number"
+                min="600"
+                max="6000"
+                step="100"
+                class="inp"
+                style="width: 78px; padding: 2px 6px; font-size: 12px"
+                title="自定义目标字数"
+                :disabled="ai.loading"
+              />
             </div>
           </div>
 

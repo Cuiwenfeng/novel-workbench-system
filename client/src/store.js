@@ -25,7 +25,7 @@ export const useAppStore = defineStore('app', {
     modal: { open: false, type: null, item: null },
     toasts: [],
     toastSeq: 0,
-    saveLabel: '已自动保存',
+    saveLabel: '已保存',
     // 写作台挂载时注册的「立即落盘」回调，切作品 / 删除 / 重置前先调用，避免丢未保存的输入
     flushHook: null,
     ctx: {

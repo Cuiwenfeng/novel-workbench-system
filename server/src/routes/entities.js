@@ -121,6 +121,19 @@ router.patch(
     const doc = await Chapter.findOne({ _id: req.params.id, projectId: project._id }).select('-discussions');
     if (!doc) throw new HttpError(404, '章节不存在');
 
+    // 防旧页面缓存覆盖新数据（乐观锁 + 拦截旧版前端 beforeunload 误覆盖）
+    const isFullEditorSave =
+      body.content !== undefined && body.title !== undefined && body.outline !== undefined && body.summary !== undefined;
+    if (body.baseUpdatedAt) {
+      const clientTs = Date.parse(body.baseUpdatedAt);
+      const dbTs = doc.updatedAt ? new Date(doc.updatedAt).getTime() : 0;
+      if (!Number.isNaN(clientTs) && dbTs - clientTs > 1500) {
+        throw new HttpError(409, '本章在数据库已有更新，已阻止旧页面覆盖，请刷新页面');
+      }
+    } else if (isFullEditorSave) {
+      throw new HttpError(409, '当前页面版本过旧，已阻止旧稿覆盖，请刷新页面');
+    }
+
     if (body.content !== undefined) {
       const content = String(body.content);
       const oldWc = doc.wordCount || 0;

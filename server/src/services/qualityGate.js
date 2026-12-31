@@ -879,11 +879,22 @@ export function runDeterministicLint(text, opts = {}) {
     }
   }
 
+  const wc = countWords(src);
+  if (opts && opts.maxWords && wc > opts.maxWords) {
+    hits.push({
+      type: 'word_limit',
+      severity: 'high',
+      token: '超字数',
+      count: wc - opts.maxWords,
+      msg: `字数超出设定上限：当前 ${wc} 字，超过上限 ${opts.maxWords} 字（目标约 ${opts.targetWords || opts.maxWords} 字），请精炼压缩冗余铺陈并保留全部核心剧情与钩子`,
+    });
+  }
+
   const highCount = hits.filter((h) => h.severity === 'high').length;
   const medCount = hits.filter((h) => h.severity === 'med').length;
 
   return {
-    wordCount: countWords(src),
+    wordCount: wc,
     paragraphCount: paras.length,
     dialogueParagraphs: dialogueLines.length,
     ultraShortDialogues: ultraShortDialogues.length,
@@ -1028,7 +1039,7 @@ export async function reviewChapterDraft({ project, ch, writeContext, plan, draf
 /* ================================================================
  * 4) 定向外科修稿（修硬伤 + 救活平淡/AI腔段落，绝不把鲜活文笔修死）
  * ================================================================ */
-export async function repairDraft({ project, draft, review, writeContext }) {
+export async function repairDraft({ project, draft, review, writeContext, targetWords = 0, maxWords = 0 }) {
   const style = await getProjectStyle(project && project._id, project);
   const highAndMed = (review.issues || []).filter((x) => x.severity === 'high' || x.severity === 'med');
   const lintHits = ((review.lint && review.lint.hits) || []).filter((h) => h.severity === 'high' || h.severity === 'med');
@@ -1046,40 +1057,55 @@ export async function repairDraft({ project, draft, review, writeContext }) {
     ['ai_flavor', 'boring', 'hook', 'dialogue', 'ending_sigh', 'ledger_talk', 'asset_ledger'].includes(x.type)
   );
   const src = String(draft || '').trim();
+  const srcWc = countWords(src);
+  const needTrim = !!(maxWords && srcWc > maxWords);
+  const trimLo = Math.max(style.chapterWords || 1500, (targetWords || maxWords) - 180);
+  const rule5 = needTrim
+    ? `5. **硬控字数脱水**：原稿当前 ${srcWc} 字，严重超出上限 ${maxWords} 字。请在完整保留全部核心事件、硬数字、人物私心对白与章末钩子的前提下，删去水词、重复解释与拖沓铺陈，把全章精炼压缩至 ${trimLo}—${maxWords} 汉字。直接输出完整正文。`
+    : '5. 严禁通过删段落或大幅缩水字数偷懒（改后字数不少于原文 88%）。直接输出完整正文。';
   const out = await chat({
     model: aiModels().write,
     messages: [
       {
         role: 'system',
         content:
-          `你是长篇历史小说《${project.title}》的金牌修稿主编。任务：做**精准外科手术式修稿**——只改下方清单指出的逻辑矛盾、数字错误、结构性 AI 腔和平淡无趣处。` +
-          '保留原文中写得鲜活好笑、有烟火气的段落、情节顺序和字数量级，**严禁把有意思的土味比喻和市井损话修成干巴巴的白开水！** 直接输出修改后的完整纯文本正文，段间空行，不要任何解释、标题或标记。',
+          `你是长篇历史小说《${project.title}》的金牌修稿主编。任务：做**精准外科手术式修稿**——只改下方清单指出的逻辑矛盾、数字错误、结构性 AI 腔、超字数注水和平淡无趣处。` +
+          '保留原文中写得鲜活好笑、有烟火气的段落与情节顺序，**严禁把有意思的土味比喻和市井损话修成干巴巴的白开水！** 直接输出修改后的完整纯文本正文，段间空行，不要任何解释、标题或标记。',
       },
       {
         role: 'user',
         content:
           `【硬事实基准（节选）】\n${String(writeContext || '').slice(0, 16000)}\n\n` +
           `【必须逐条修复的问题清单】\n${issueLines.join('\n')}\n\n` +
-          `【原文（约 ${countWords(src)} 字）】\n<<<原文开始>>>\n${clipHeadTail(src, 12000, 0.3)}\n<<<原文结束>>>\n\n` +
+          `【原文（约 ${srcWc} 字）】\n<<<原文开始>>>\n${clipHeadTail(src, 12000, 0.3)}\n<<<原文结束>>>\n\n` +
           '改稿铁律：\n' +
           '1. 修逻辑/数字/连续性时严格对齐基准；如涉及算账或耗料戏须核平细目。\n' +
           '2. 修 AI 腔（ai_flavor / ending_sigh / ledger_talk / asset_ledger）时：合并装酷碎片短段为扎实自然段，删掉旁白自问自答、PPT排比、章末文艺金句或多余叹气/心理独白，去掉非本书适用场景里强塞的家底清单与口号。\n' +
           '3. 修枯燥/对白（boring/dialogue/hook）时：给配角加上真实私心与小动作，补足现场烟火物件或冷幽默反差，让对话直接接茬带刺。\n' +
           buildRepairExtra(style) +
-          '5. 严禁通过删段落或大幅缩水字数偷懒（改后字数不少于原文 88%）。直接输出完整正文。',
+          rule5,
       },
     ],
     temperature: hasStyleOrBoring ? 0.55 : 0.35,
     frequencyPenalty: hasStyleOrBoring ? 0.12 : 0,
-    maxTokens: Math.min(8192, Math.max(2400, Math.round(countWords(src) * 2.1) + 400)),
+    maxTokens: needTrim
+      ? Math.min(6000, Math.max(1600, Math.round(maxWords * 1.15) + 200))
+      : Math.min(8192, Math.max(2400, Math.round(srcWc * 1.4) + 300)),
     timeoutMs: 180000,
   });
 
   const fixed = String(out.content || '').trim();
-  if (!fixed || countWords(fixed) < countWords(src) * 0.86) {
-    return { content: src, repaired: false, usage: out.usage, skippedReason: '修稿结果长度异常（不足原稿 86%，可能丢了章末内容），已保留原稿' };
+  const minAllowed = needTrim ? Math.max(800, Math.round(trimLo * 0.78)) : srcWc * 0.86;
+  if (!fixed || countWords(fixed) < minAllowed) {
+    return { content: src, repaired: false, usage: out.usage, skippedReason: '修稿结果长度异常（可能丢了章末内容），已保留原稿' };
   }
-  return { content: fixed, repaired: true, usage: out.usage, model: out.model, lintAfter: runDeterministicLint(fixed, { era: project.era, style }) };
+  return {
+    content: fixed,
+    repaired: true,
+    usage: out.usage,
+    model: out.model,
+    lintAfter: runDeterministicLint(fixed, { era: project.era, style, targetWords, maxWords }),
+  };
 }
 
 /* ================================================================
