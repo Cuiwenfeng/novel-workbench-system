@@ -22,6 +22,7 @@ import {
 } from '../services/qualityGate.js';
 import { asyncH, HttpError, countWords, dateStr } from '../utils.js';
 import { buildSystemBase, buildPlanCoolPoints, getProjectStyle, setProjectStyleCache, getProjectStyleCache } from '../services/styleGuide.js';
+import { collectPrevTexts } from '../services/bookLint.js';
 
 /* ================================================================
  * 公共 AI 接口（挂在 /api/ai）
@@ -236,6 +237,8 @@ aiProjectRouter.post(
       : renderPackText(builtPack);
     const memoryMeta = builtPack.memoryMeta;
     const sources = summarizeSources(data, mods);
+    // 跨章复述防线：把前面最多 4 章正文交给 lint 比对（与前文连续 ≥14 字照抄直接判 high）
+    const prevTextsForLint = ch ? collectPrevTexts(chapters, ch.id, 4) : [];
 
     const content = ch ? String(ch.content || '') : '';
     const selection = String(body.selection || '');
@@ -373,7 +376,7 @@ aiProjectRouter.post(
     const writeCtxForReview = useFull ? renderPackText(builtPack) : ctx;
 
     // 通用收尾：代码硬校验 + 一次低温度审稿门禁 + 必要时最多一轮外科修稿（避免连续两轮整章重写把文气磨平）
-    const lintOpts = { era: p.era, style: getProjectStyleCache(p._id), targetWords, maxWords: hardMaxWords };
+    const lintOpts = { era: p.era, style: getProjectStyleCache(p._id), targetWords, maxWords: hardMaxWords, prevTexts: prevTextsForLint };
     async function finalizeWithGate(rawText, usageAcc) {
       let text = String(rawText || '').trim();
       const lintBefore = runDeterministicLint(text, lintOpts);
@@ -525,7 +528,7 @@ aiProjectRouter.post(
       const gated = oneScene
         ? {
             content: joined,
-            lint: runDeterministicLint(joined, { era: p.era, style: getProjectStyleCache(p._id) }),
+            lint: runDeterministicLint(joined, { era: p.era, style: getProjectStyleCache(p._id), prevTexts: prevTextsForLint }),
             review: null,
             repaired: false,
             aiFlavor: joined ? detectAiFlavor(joined, styleProfile) : null,
@@ -851,7 +854,12 @@ aiProjectRouter.post(
 
     const writeCtx = renderPackText(buildChapterPack(p.toJSON(), data, { chapterId }));
     const styleProfile = buildStyleProfile(data.chapters, { excludeId: chapterId });
-    const lint = runDeterministicLint(draft);
+    const prevTextsForReview = collectPrevTexts(data.chapters, chapterId, 4);
+    const lint = runDeterministicLint(draft, {
+      era: p.era,
+      style: getProjectStyleCache(p._id) || (await getProjectStyle(p._id, p)),
+      prevTexts: prevTextsForReview,
+    });
     const afBefore = detectAiFlavor(draft, styleProfile);
     const engBefore = detectEngagement(draft);
     const review = await reviewChapterDraft({

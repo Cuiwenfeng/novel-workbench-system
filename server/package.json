@@ -12,7 +12,8 @@
     "db:pull": "node src/migrate.js --pull",
     "db:merge": "node src/migrate.js --merge",
     "db:push": "node src/migrate.js --push",
-    "db:check": "node src/migrate.js --check"
+    "db:check": "node src/migrate.js --check",
+    "lint:book": "node src/lint-book-cli.js"
   },
   "dependencies": {
     "cors": "^2.8.5",

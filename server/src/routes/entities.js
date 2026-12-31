@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { Chapter, ChapterRevision, Character, Setting, Timeline, Foreshadow, LibraryItem, Memory } from '../models.js';
 import { asyncH, HttpError, countWords, dateStr, toNum } from '../utils.js';
+import { getProjectStyle } from '../services/styleGuide.js';
+import { runDeterministicLint } from '../services/qualityGate.js';
 
 // 挂在 /api/projects/:pid 下，继承父级路由参数
 const router = Router({ mergeParams: true });
@@ -165,7 +167,50 @@ router.patch(
     if (body.order !== undefined) doc.order = toNum(body.order, doc.order);
     await doc.save();
 
-    res.json({ item: doc.toJSON(), dailyLog: project.dailyLog || {} });
+    // 保存后轻量巡检（不阻断保存，但把硬伤直接回给调用方；2026-12-31 新增）：
+    // 跨章复述（≥14字照抄前文）、模板词、超长句、年代禁忌、相对时间短语
+    let lintWarnings = null;
+    const dataHints = [];
+    if (body.content !== undefined && String(doc.content || '').trim()) {
+      try {
+        const prevDocs = await Chapter.find({ projectId: project._id, order: { $lt: doc.order } })
+          .sort({ order: -1 })
+          .limit(3)
+          .select('order title content')
+          .lean();
+        const prevTexts = prevDocs
+          .reverse()
+          .filter((d) => String(d.content || '').trim())
+          .map((d) => ({ order: d.order, title: d.title || '', content: d.content || '' }));
+        const style = await getProjectStyle(project._id, project);
+        const lint = runDeterministicLint(doc.content, { era: project.era, style, prevTexts });
+        lintWarnings = {
+          highCount: lint.highCount,
+          medCount: lint.medCount,
+          hits: lint.hits
+            .filter((h) => h.severity === 'high' || h.severity === 'med')
+            .slice(0, 8)
+            .map((h) => ({ severity: h.severity, type: h.type, msg: h.msg })),
+          ticTotal: lint.ticTotal,
+          longSentenceCount: lint.longSentenceCount,
+          relativeTimes: lint.relativeTimes,
+        };
+      } catch (e) {
+        lintWarnings = { error: String((e && e.message) || e) };
+      }
+    }
+    if (String(doc.status || '') === '定稿' && String(doc.content || '').trim()) {
+      if (!String(doc.outline || '').trim()) dataHints.push('本章 outline（章纲）为空，定稿前应补齐与正文同版的章纲');
+      if (!String(doc.summary || '').trim()) dataHints.push('本章 summary（摘要）为空，写后应回写摘要');
+      if (!doc.stateSnapshot) dataHints.push('本章缺 stateSnapshot（事实快照），建议提取后再续写下一章');
+    }
+
+    res.json({
+      item: doc.toJSON(),
+      dailyLog: project.dailyLog || {},
+      ...(lintWarnings ? { lintWarnings } : {}),
+      ...(dataHints.length ? { dataHints } : {}),
+    });
   })
 );
 

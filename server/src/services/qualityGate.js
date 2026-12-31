@@ -2,6 +2,7 @@
 import { chat, aiModels } from './ai.js';
 import { countWords } from '../utils.js';
 import { getProjectStyle, buildReviewSystem, buildRepairExtra } from './styleGuide.js';
+import { crossRepeatHits, countTics, longSentences, findRelativeTimePhrases } from './bookLint.js';
 
 function parseJsonSafe(raw) {
   const t = String(raw || '')
@@ -811,6 +812,55 @@ export function runDeterministicLint(text, opts = {}) {
     hits.push({ type: 'repeat', severity: 'high', token: '重复段落', count: dupParas, msg: `发现 ${dupParas} 处完全重复的段落` });
   }
 
+  // 跨章复述（防“招兵榜/契约/告示/系统提示”整段抄上一章）：由调用方通过 opts.prevTexts 传入前文
+  const prevTexts = Array.isArray(opts && opts.prevTexts) ? opts.prevTexts : [];
+  let crossRepeatCount = 0;
+  if (prevTexts.length) {
+    const cHits = crossRepeatHits(src, prevTexts, { minLen: 18, maxHits: 3 });
+    crossRepeatCount = cHits.length;
+    if (cHits.length) {
+      const sample = cHits.map((h) => `「${h.text.slice(0, 26)}…」（${h.length}字，与${h.prevLabel || '前文'}重复）`).join('；');
+      hits.push({
+        type: 'repeat',
+        severity: 'high',
+        token: '跨章复述',
+        count: cHits.length,
+        msg: `与上一章/前文整段重复 ${cHits.length} 处（≥18字照抄）：${sample}。同一段榜文/告示/契约/系统原文全书只可完整出现一次，后文只能一句概述`,
+      });
+    }
+  }
+
+  // 习惯性模板词（作者级口头禅）：单章同词 ≥3 次给 low、≥5 次给 med，避免“骤然/瞬间/猛地/滚烫/咧嘴”这类词刷屏
+  const ticCounts = countTics(src);
+  let ticTotal = 0;
+  for (const [w, n] of Object.entries(ticCounts)) {
+    ticTotal += n;
+    if (n >= 3) {
+      hits.push({
+        type: 'ai_flavor',
+        severity: n >= 5 ? 'med' : 'low',
+        token: w,
+        count: n,
+        msg: `模板词「${w}」本章出现 ${n} 次（建议同词≤2 次，换精准动词或直接删修饰）`,
+      });
+    }
+  }
+
+  // 超长句（≥75 字中间无句号）：≥8 处给 med，4—7 处给 low——手机端阅读吃不下长句
+  const longInfo = longSentences(src, 75);
+  if (longInfo.count >= 4) {
+    hits.push({
+      type: 'style',
+      severity: longInfo.count >= 8 ? 'med' : 'low',
+      token: '长句',
+      count: longInfo.count,
+      msg: `超长句（≥75字无句号）${longInfo.count} 处（最长 ${longInfo.longest} 字）：${longInfo.samples.map((s) => `「${s}…」`).join('、')}；建议拆成 2—3 句短句`,
+    });
+  }
+
+  // 相对/累计时间短语：只列清单提示，审稿与人工须按“故事日期 + 事件发生章”反推核对（不直接判错）
+  const relativeTimes = findRelativeTimePhrases(src);
+
   // 心理描写连续过多提示（非引号内）
   let longPsychCount = 0;
   for (const p of paras) {
@@ -830,8 +880,8 @@ export function runDeterministicLint(text, opts = {}) {
     return inside.length > 0 && inside.length <= 3;
   });
 
-  // 汇总文中提及的钱数与利率供审稿 Agent 重点比对
-  const moneyMentions = [...new Set((src.match(/(?:\d+|[一二三四五六七八九十百千万两半]+)\s*(?:两|钱|文)(?:银子|碎银|铜钱)?/g) || []).slice(0, 20))];
+  // 汇总文中提及的钱数/数量/时长供审稿 Agent 重点比对（唐末用贯/石/斤/匹，故单位表不限于两/文）
+  const moneyMentions = [...new Set((src.match(/(?:\d+|[一二三四五六七八九十百千万两半]+)\s*(?:贯|缗|石|斤|匹|颗|艘|面|顷|亩|两|钱|文)(?:银子|碎银|铜钱)?/g) || []).slice(0, 24))];
   const rateMentions = [...new Set((src.match(/月息\s*[一二三四五六七八九十\d.]+\s*分/g) || []).slice(0, 6))];
 
   // 检测正文残余 Markdown（** / ## / 反引号）与意外英文单词漏入
@@ -871,9 +921,15 @@ export function runDeterministicLint(text, opts = {}) {
         ? opts.anachronismWatch
         : [];
   for (const rule of watch) {
-    if (!src.includes(rule.token)) continue;
+    if (!rule || !rule.token || !src.includes(rule.token)) continue;
     const whenRe = typeof rule.when === 'string' ? new RegExp(rule.when) : rule.when;
-    const triggered = yearNum ? Number(rule.maxYear || 0) >= yearNum : (whenRe ? whenRe.test(headDateSample) : false);
+    const hasMax = Number(rule.maxYear || 0) > 0;
+    // 触发规则（2026-12-31 修）：① 有 when 的规则只按“开篇时间窗”判定（未命中不误杀）；
+    // ② 无 when 但有 maxYear 的按作品起始年份判定（≤ maxYear 即禁用）；③ 既无 when 也无 maxYear 的视为全书无条件禁用词
+    let triggered = false;
+    if (whenRe) triggered = !!whenRe.test(headDateSample);
+    else if (hasMax) triggered = yearNum ? Number(rule.maxYear) >= yearNum : true;
+    else triggered = true;
     if (triggered) {
       hits.push({ type: 'anachronism', severity: rule.severity || 'high', token: rule.token, count: 1, msg: rule.msg });
     }
@@ -900,6 +956,12 @@ export function runDeterministicLint(text, opts = {}) {
     ultraShortDialogues: ultraShortDialogues.length,
     moneyMentions,
     rateMentions,
+    ticCounts,
+    ticTotal,
+    longSentenceCount: longInfo.count,
+    longSentenceLongest: longInfo.longest,
+    crossRepeatCount,
+    relativeTimes,
     hits,
     highCount,
     medCount,
@@ -913,10 +975,15 @@ export function formatLintSummary(lint) {
   if (lint.hits.length) {
     lint.hits.forEach((h) => lines.push(`- [${h.severity}/${h.type}] ${h.msg}`));
   } else {
-    lines.push('- 代码扫描：未命中明显 AI 套话、现代违禁词或重复段落。');
+    lines.push('- 代码扫描：未命中明显 AI 套话、现代违禁词、重复段落或跨章复述。');
   }
   if (lint.rateMentions.length) lines.push(`- 文中出现的月息：${lint.rateMentions.join('、')}`);
-  if (lint.moneyMentions.length) lines.push(`- 文中出现的金额：${lint.moneyMentions.join('、')}`);
+  if (lint.moneyMentions.length) lines.push(`- 文中出现的金额/数量（审稿需逐项验算）：${lint.moneyMentions.slice(0, 16).join('、')}`);
+  if (lint.relativeTimes && lint.relativeTimes.length) {
+    lines.push(`- 相对/累计时间表述（须对照故事日期与事件章反推）：${lint.relativeTimes.join('、')}`);
+  }
+  if (lint.ticTotal) lines.push(`- 模板词合计 ${lint.ticTotal} 处：${Object.entries(lint.ticCounts || {}).map(([w, n]) => `${w}×${n}`).join('、')}`);
+  if (lint.longSentenceCount) lines.push(`- 超长句（≥75字）${lint.longSentenceCount} 处（最长 ${lint.longSentenceLongest} 字）`);
   return lines.join('\n');
 }
 
@@ -992,12 +1059,18 @@ export async function reviewChapterDraft({ project, ch, writeContext, plan, draf
     '- score（逻辑与成稿品质 0-100）：有明显前后矛盾、算错数字、瞬移、权限串台或答非所问，标 high 且 score ≤ 74。\n' +
     '- aiScore（活人感 0-100）：≥88 像真人手写（无碎片回车体、无旁白自问自答、无捧哏乒乓球问答、无PPT汇报、无文艺金句收尾、无章末无谓叹气/心理独白）；74-87 有AI感；<74 明显AI腔。\n' +
     '- engagementScore（阅读趣味与翻页欲 0-100）：≥85 好看抓人（开篇3句入戏、人物各有私心有拉扯、对白带刺带乐子、烟火足、章末活钩子让人想点下一章）；70-84 偏平；<70 枯燥像流水账。\n\n' +
+    '【必查五件事（2026-12-31 硬伤复盘加码，命中一律写进 issues）】\n' +
+    'A. 算术/资源账（type=arithmetic）：凡出现「产量×出率 / 单价×数量 / 人数×月饷 / 累计发放月数 / 分成比例 / 库存耗用（硝硫、轰天雷、箭矢、粮草、银钱等）」必须现场列式验算，并核对「原料总量=已耗+库存」「产出×出率=自用+外销/结余」「新余额=上章余额±本章进出」；算不平、库存凭空增大、支出无来源，标 high。\n' +
+    'B. 跨章复述（type=copy_repeat）：与写作包上章原文或前文整段照抄（榜文、告示、契约、账单、系统面板、标志性台词，连续≥18字）→ 标 high，改成一句概述。\n' +
+    'C. 相对/累计时间（type=continuity）：「X月前 / 去年 / 累计X个月 / 连发X个月」必须用写作包故事日期与事件发生章反推核对；同一支军队的欠饷月数不得前后打架。\n' +
+    'D. 系统/金手指越界（type=system_breach）：出现本书未设定过的系统模块（商城、积分、抽奖、签到等）或与前文系统规则矛盾 → 标 high。\n' +
+    'E. 史实细节（type=anachronism）：人物籍贯、官职、年份、亲属关系与器物（如唐末中原无棉甲棉被）须符合本书史实基线，硬编史实标 high 并给替换。\n\n' +
     '请严格审校后输出 JSON：\n' +
     '{"score":0到100的整数,' +
     '"aiScore":0到100的整数,' +
     '"engagementScore":0到100的整数,' +
     '"summary":"一句话直说最大亮点与最大硬伤/枯燥点（45字内）",' +
-    '"issues":[{"severity":"high|med|low","type":"logic|dialogue|continuity|ai_flavor|boring|hook|ending_sigh|ledger_talk|asset_ledger|address|anachronism|repeat|new_entity","quote":"正文里出问题的原句（尽量原样摘录15-50字）","problem":"具体哪里矛盾/称呼违规/AI腔/无聊（30字内）","fix":"具体怎么改成活人好戏（45字内）"}]}\n' +
+    '"issues":[{"severity":"high|med|low","type":"logic|arithmetic|dialogue|continuity|ai_flavor|boring|hook|ending_sigh|ledger_talk|asset_ledger|address|anachronism|repeat|copy_repeat|new_entity|system_breach|style","quote":"正文里出问题的原句（尽量原样摘录15-50字）","problem":"具体哪里矛盾/称呼违规/AI腔/无聊（30字内）","fix":"具体怎么改成活人好戏（45字内）"}]}\n' +
     '最多列 8 条最关键的问题，真没问题不要硬凑。只输出 JSON。';
 
   const out = await chat({
@@ -1133,8 +1206,8 @@ export async function extractStateSnapshot({ project, ch, prevSnapshot, text, an
           (prevSnapshot ? `\n【上一章结束时的旧快照（在此基础上继承并更新变化项）】\n${JSON.stringify(prevSnapshot)}\n` : '') +
           (anchorText ? `\n【时间锚点（time 必须顺此往后推，带上年号/公元年份，不得写回开篇年份）】${anchorText}\n` : '') +
           `\n【本章正文】\n<<<正文开始>>>\n${clipped}\n<<<正文结束>>>\n\n` +
-          '请输出本章结束时的最新 JSON 事实快照（严格精炼：总长控制在 1100 字内，characters 最多 6 人，其余数组各最多 6 条、每条不超过 30 字，否则会被截断）：\n' +
-          '{"time":"本章结束时的具体时间/时辰（按时间锚点写明本书朝代年号或公元年份+月份/时辰）","location":"主角结束时具体所在地点","cashOnHand":"主角当前明确手头钱粮/银钱（严格按本书货币口径，没写清就标 未知）","debts":["仍未还清的债务及期限（已还清勿保留）"],"keyItems":["重要物件及当前在谁手里"],"assetsOrProgress":["据点/船队/军马/工坊/兵力/工艺试错进展（无变化可留空数组）"],"characters":[{"name":"姓名","status":"在场|离场|死亡","location":"位置","injuries":"伤病或无（已痊愈填 无）","knows":"本章确认他知道的关键信息(20字内)","wants":"他此刻最急着要的事(20字内)"}],"openCommitments":["本章立下/未兑现的约定、期限或威胁"],"summaryDelta":"用1句话说清本章结束后局面比上一章变了什么"}',
+          '请输出本章结束时的最新 JSON 事实快照（严格精炼：总长控制在 1400 字内，characters 最多 6 人，其余数组各最多 6 条、每条不超过 30 字，否则会被截断）：\n' +
+          '{"time":"本章结束时的具体时间/时辰（按时间锚点写明本书朝代年号或公元年份+月份/时辰）","location":"主角结束时具体所在地点","cashOnHand":"主角当前明确手头钱粮/银钱（严格按本书货币口径，没写清就标 未知）","debts":["仍未还清的债务及期限（已还清勿保留）"],"keyItems":["重要物件及当前在谁手里"],"assetsOrProgress":["据点/船队/军马/工坊/兵力/工艺试错进展（无变化可留空数组）"],"resources":["【新增·资源账】可消耗资源当前余额（如雪盐/硝石/硫磺/火药/轰天雷/箭矢/粮草/现钱/官绢/战马，逐项写数量+单位；本章有进出必须写清 期初±进出=期末；未交代写 未知）"],"ledgerFigures":["【新增·固定口径与累计数】本书关键固定数值与累计口径（如月饷标准、已连续发饷月数、各军欠饷月数、干股比例/分红、旧债已还/待还批次、某批货总数；无变化可留空）"],"characters":[{"name":"姓名","status":"在场|离场|死亡","location":"位置","injuries":"伤病或无（已痊愈填 无）","knows":"本章确认他知道的关键信息(20字内)","wants":"他此刻最急着要的事(20字内)"}],"openCommitments":["本章立下/未兑现的约定、期限或威胁"],"summaryDelta":"用1句话说清本章结束后局面比上一章变了什么"}',
       },
     ],
     temperature: 0.15,
@@ -1170,17 +1243,20 @@ export async function crossAuditChapter({ project, ch, draft, writeContext, memo
         content:
           `【跨章事实与长记忆基准】\n${String(writeContext || '').slice(0, 16000)}\n\n` +
           `【待互审章节：${ch ? ch.title : '本章'}（约 ${countWords(src)} 字）】\n<<<正文开始>>>\n${clipHeadTail(src, 13000, 0.3)}\n<<<正文结束>>>\n\n` +
-          '请重点核查 6 类长记忆穿帮并输出 JSON：\n' +
+          '请重点核查 9 类长记忆穿帮并输出 JSON：\n' +
           '1. item_teleport：物品/契据/账本/银两归属与前文矛盾或凭空出现；\n' +
           '2. knowledge_leak：人物说出了按时间线他还不应该知道的秘密/信息，或忘了他前文刚得知的事；\n' +
           '3. money_math_drift：银钱数额、债务利率、日期倒计时、航程与前文召回原段或账本冲突；\n' +
           '4. persona_drift：隔章再出场的角色伤病、位置、身份、称谓或性格与前文割裂；\n' +
           '5. foreshadow_conflict：未到回收点的伏笔被提前说破，或本该衔接的前文线索被忘掉；\n' +
-          '6. new_entity_drift：正文出现人物库/设定/前文都没有的具名人物、地名、船号、商号、官职或组织（细纲点名或一次性路人可标 low；被写进主线的标 high）。\n\n' +
+          '6. new_entity_drift：正文出现人物库/设定/前文都没有的具名人物、地名、船号、商号、官职或组织（细纲点名或一次性路人可标 low；被写进主线的标 high）。\n' +
+          '7. arithmetic_ledger（2026-12-31 新增）：产量×出率、单价×数量、人数×月饷、累计月数、分成比例、库存耗用算不平，或资源余额与前文矛盾、新增库存/军火未交代来源与时间；\n' +
+          '8. copy_repeat（新增）：与前文整段照抄（连续≥14字的榜文/告示/契约/账单/系统面板/台词），同一段原文全书只可完整出现一次；\n' +
+          '9. system_rule_breach（新增）：出现本书未设定过的系统模块（商城/积分/抽奖等）或系统警告与已定规则矛盾。\n\n' +
           '返回 JSON：\n' +
           '{"score":0到100的整数,"passed":true或false,"summary":"一句话给出跨章一致性结论(45字内)",' +
-          '"conflicts":[{"severity":"high|med|low","category":"item_teleport|knowledge_leak|money_math_drift|persona_drift|foreshadow_conflict|new_entity_drift","currentQuote":"本章出错原句(15-45字)","priorRef":"前文出处或账本事实(如 第19章/时序账本:xxx)","problem":"具体哪里前后矛盾(35字内)","fix":"精准改法(45字内)"}],' +
-          '"verifiedFacts":["核对无误的关键跨章衔接点(2-4条短句)"]}\n' +
+          '"conflicts":[{"severity":"high|med|low","category":"item_teleport|knowledge_leak|money_math_drift|persona_drift|foreshadow_conflict|new_entity_drift|arithmetic_ledger|copy_repeat|system_rule_breach","currentQuote":"本章出错原句(15-45字)","priorRef":"前文出处或账本事实(如 第19章/时序账本:xxx)","problem":"具体哪里前后矛盾(35字内)","fix":"精准改法(45字内)"}],' +
+          '"verifiedFacts":["核对无误的关键跨章衔接点(2-4条短句)；涉及算账的请直接写出验证算式(如 240000×0.7=168000=68000+100000)"]}\n' +
           '确实没穿帮时 conflicts 返回空数组 []，绝不硬凑。只输出 JSON。',
       },
     ],
@@ -1192,7 +1268,7 @@ export async function crossAuditChapter({ project, ch, draft, writeContext, memo
   });
 
   const obj = parseJsonSafe(out.content) || {};
-  const conflicts = Array.isArray(obj.conflicts) ? obj.conflicts.filter((x) => x && x.problem).slice(0, 10) : [];
+  const conflicts = Array.isArray(obj.conflicts) ? obj.conflicts.filter((x) => x && x.problem).slice(0, 12) : [];
   const highCnt = conflicts.filter((x) => x.severity === 'high').length;
   const score = Number.isFinite(Number(obj.score)) ? Math.max(0, Math.min(100, Math.round(Number(obj.score)))) : (highCnt ? 65 : 92);
   const passed = highCnt === 0 && score >= 80;

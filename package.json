@@ -15,7 +15,8 @@
     "db:pull": "npm run db:pull --prefix server --",
     "db:merge": "npm run db:merge --prefix server --",
     "db:push": "npm run db:push --prefix server --",
-    "db:check": "npm run db:check --prefix server --"
+    "db:check": "npm run db:check --prefix server --",
+    "lint:book": "npm run lint:book --prefix server --"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

@@ -847,6 +847,15 @@ export function formatStateSnapshot(snap, opts = {}) {
     }
   }
   if (snap.cashOnHand) lines.push(`- 手头银钱：${clips(snap.cashOnHand, compact ? 70 : 999)}`);
+  // 资源账 & 固定口径（2026-12-31 新增：防止库存/欠饷月数/发薪月数/干股比例跨章漂移）
+  if (Array.isArray(snap.resources) && snap.resources.length) {
+    const arr = snap.resources.slice(0, compact ? 6 : 99).map((x) => clips(x, compact ? 40 : 999));
+    lines.push(`- 资源余额（只可在此基准上加减，新增须交代来源）：${arr.join('；')}`);
+  }
+  if (Array.isArray(snap.ledgerFigures) && snap.ledgerFigures.length) {
+    const arr = snap.ledgerFigures.slice(0, compact ? 5 : 99).map((x) => clips(x, compact ? 46 : 999));
+    lines.push(`- 固定口径/累计数（写前先核）：${arr.join('；')}`);
+  }
   if (Array.isArray(snap.debts) && snap.debts.length) {
     const arr = compact ? snap.debts.slice(0, 4).map((x) => clips(x, 56)) : snap.debts;
     lines.push(`- 债务期限：${arr.join('；')}`);

@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { loadProjectData } from '../services/data.js';
 import { runDeterministicLint } from '../services/qualityGate.js';
+import { runBookLint } from '../services/bookLint.js';
 import { extractArithmeticHints } from '../services/context.js';
 import { asyncH, countWords } from '../utils.js';
 import { getProjectStyle } from '../services/styleGuide.js';
@@ -72,6 +73,31 @@ router.get(
 
     const writtenChapters = chapterReports.filter((c) => c.wordCount > 0);
     const avgWords = writtenChapters.length ? Math.round(totalWrittenWords / writtenChapters.length) : 0;
+
+    // 1b) 全书级防御巡检（跨章复述 / 习惯性模板词 / 超长句 / 相对时间短语 / 元数据完整性）
+    const bookLint = runBookLint({
+      project: { title: p.title || '' },
+      chapters: chapters.map((c, i) => ({
+        order: i + 1,
+        title: c.title,
+        status: c.status,
+        content: c.content,
+        outline: c.outline,
+        summary: c.summary,
+        stateSnapshot: c.stateSnapshot,
+      })),
+      style: st,
+    });
+    const crossByLater = new Map();
+    for (const r of bookLint.crossRepeats) {
+      const k = r.later.order;
+      crossByLater.set(k, (crossByLater.get(k) || 0) + 1);
+    }
+    for (const rep of chapterReports) {
+      const cr = crossByLater.get(rep.order) || 0;
+      rep.crossRepeatCount = cr;
+      rep.lintHigh += cr;
+    }
 
     // 2) 伏笔回收雷达（未回收伏笔距最新已写章多远）
     const foreshadowAlerts = foreshadow
@@ -166,6 +192,7 @@ router.get(
     healthScore -= Math.min(18, Math.round((totalLintMed / denom) * 25));
     healthScore -= Math.min(18, overdueFs * 6);
     healthScore -= rateConflict * 10;
+    healthScore -= Math.min(12, bookLint.summary.crossRepeatCount * 3);
     if (writtenChapters.length) {
       const snapRatio = snapshotCount / writtenChapters.length;
       if (snapRatio < 0.8) healthScore -= Math.round((0.8 - snapRatio) * 15);
@@ -193,11 +220,14 @@ router.get(
         overdueForeshadowCount: overdueFs,
         dueForeshadowCount: foreshadowAlerts.filter((f) => f.level === 'due').length,
         miaCharacterCount: characterAlerts.filter((c) => c.mia).length,
+        crossRepeatCount: bookLint.summary.crossRepeatCount,
+        longSentenceCount: bookLint.summary.longSentenceCount,
       },
       chapters: chapterReports,
       foreshadowAlerts,
       characterAlerts: characterAlerts.sort((a, b) => b.appearances - a.appearances),
       arithmeticWarnings,
+      bookLint,
     });
   })
 );
