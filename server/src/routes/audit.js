@@ -192,7 +192,6 @@ router.get(
     healthScore -= Math.min(18, Math.round((totalLintMed / denom) * 25));
     healthScore -= Math.min(18, overdueFs * 6);
     healthScore -= rateConflict * 10;
-    healthScore -= Math.min(12, bookLint.summary.crossRepeatCount * 3);
     if (writtenChapters.length) {
       const snapRatio = snapshotCount / writtenChapters.length;
       if (snapRatio < 0.8) healthScore -= Math.round((0.8 - snapRatio) * 15);

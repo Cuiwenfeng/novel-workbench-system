@@ -168,7 +168,7 @@ router.patch(
     await doc.save();
 
     // 保存后轻量巡检（不阻断保存，但把硬伤直接回给调用方；2026-12-31 新增）：
-    // 跨章复述（≥14字照抄前文）、模板词、超长句、年代禁忌、相对时间短语
+    // 跨章复述（≥18字照抄前文）、模板词、超长句、年代禁忌、相对时间短语
     let lintWarnings = null;
     const dataHints = [];
     if (body.content !== undefined && String(doc.content || '').trim()) {

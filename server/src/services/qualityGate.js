@@ -1251,7 +1251,7 @@ export async function crossAuditChapter({ project, ch, draft, writeContext, memo
           '5. foreshadow_conflict：未到回收点的伏笔被提前说破，或本该衔接的前文线索被忘掉；\n' +
           '6. new_entity_drift：正文出现人物库/设定/前文都没有的具名人物、地名、船号、商号、官职或组织（细纲点名或一次性路人可标 low；被写进主线的标 high）。\n' +
           '7. arithmetic_ledger（2026-12-31 新增）：产量×出率、单价×数量、人数×月饷、累计月数、分成比例、库存耗用算不平，或资源余额与前文矛盾、新增库存/军火未交代来源与时间；\n' +
-          '8. copy_repeat（新增）：与前文整段照抄（连续≥14字的榜文/告示/契约/账单/系统面板/台词），同一段原文全书只可完整出现一次；\n' +
+          '8. copy_repeat（新增）：与前文整段照抄（连续≥18字的榜文/告示/契约/账单/系统面板/台词），同一段原文全书只可完整出现一次；\n' +
           '9. system_rule_breach（新增）：出现本书未设定过的系统模块（商城/积分/抽奖等）或系统警告与已定规则矛盾。\n\n' +
           '返回 JSON：\n' +
           '{"score":0到100的整数,"passed":true或false,"summary":"一句话给出跨章一致性结论(45字内)",' +

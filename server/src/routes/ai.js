@@ -237,7 +237,7 @@ aiProjectRouter.post(
       : renderPackText(builtPack);
     const memoryMeta = builtPack.memoryMeta;
     const sources = summarizeSources(data, mods);
-    // 跨章复述防线：把前面最多 4 章正文交给 lint 比对（与前文连续 ≥14 字照抄直接判 high）
+    // 跨章复述防线：把前面最多 4 章正文交给 lint 比对（与前文连续 ≥18 字照抄直接判 high）
     const prevTextsForLint = ch ? collectPrevTexts(chapters, ch.id, 4) : [];
 
     const content = ch ? String(ch.content || '') : '';
